@@ -1,5 +1,6 @@
 import { desc, eq } from "drizzle-orm";
 import { db } from "@/db";
+import { executeInBatches } from "@/db/runBatch";
 import { bingLinkSnapshots } from "@/db/schema";
 
 type BingLinkSampleRow = {
@@ -63,8 +64,8 @@ export async function recordBingLinkSnapshot(input: {
   if (input.rows.length === 0) return null;
   const fetchedAt = new Date().toISOString();
   const batchKey = crypto.randomUUID();
-  for (const row of input.rows) {
-    await db.insert(bingLinkSnapshots).values({
+  await executeInBatches(input.rows, (tx, row) =>
+    tx.insert(bingLinkSnapshots).values({
       id: crypto.randomUUID(),
       projectId: input.projectId,
       organizationId: input.organizationId,
@@ -75,8 +76,8 @@ export async function recordBingLinkSnapshot(input: {
       referringUrl: row.referringUrl,
       anchorText: row.anchorText,
       linkCount: row.linkCount,
-    });
-  }
+    }),
+  );
   return { batchKey, fetchedAt, count: input.rows.length };
 }
 

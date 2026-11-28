@@ -193,7 +193,7 @@ export function diffCrawlSnapshots(input: {
   const coveragePartial = !input.currentComplete;
 
   for (const page of input.currentPages) {
-    if (page.inSitemap && (page.inlinkCount ?? 0) === 0) {
+    if (page.inSitemap && page.inlinkCount === 0) {
       seenOrphans.add(page.url);
       orphanCandidates.push({
         url: page.url,
@@ -207,7 +207,7 @@ export function diffCrawlSnapshots(input: {
   for (const gscUrl of input.gscKnownUrls ?? []) {
     if (seenOrphans.has(gscUrl)) continue;
     const crawled = currMap.get(gscUrl);
-    if (!crawled || (crawled.inlinkCount ?? 0) === 0) {
+    if (!crawled || crawled.inlinkCount === 0) {
       seenOrphans.add(gscUrl);
       orphanCandidates.push({
         url: gscUrl,

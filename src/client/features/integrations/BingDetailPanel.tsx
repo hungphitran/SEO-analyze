@@ -38,9 +38,9 @@ export function BingDetailPanel({ projectId }: { projectId: string }) {
   });
 
   const linkHistoryQuery = useQuery({
-    queryKey: ["bing-link-history", projectId],
+    queryKey: ["bing-link-history", projectId, query.dataUpdatedAt],
     queryFn: () => getBingLinkHistoryFn({ data: { projectId } }),
-    enabled: loaded,
+    enabled: loaded && query.isSuccess,
   });
 
   const data = query.data;
@@ -238,11 +238,23 @@ export function BingDetailPanel({ projectId }: { projectId: string }) {
               <p className="text-destructive py-2 text-sm">
                 Không thể tải lịch sử mẫu liên kết Bing.
               </p>
-            ) : !linkHistoryQuery.data ? null : (
+            ) : !linkHistoryQuery.data ? null : linkHistoryQuery.data
+                .latestBatchKey === null ? (
+              <p className="text-muted-foreground py-2 text-sm">
+                Chưa có bản ghi mẫu liên kết Bing nào được lưu.
+              </p>
+            ) : (
               <div className="space-y-3 py-2 text-xs">
                 <p className="text-muted-foreground">
                   {linkHistoryQuery.data.scopeNote}
                 </p>
+                {linkHistoryQuery.data.previousBatchKey === null ? (
+                  <p className="text-muted-foreground">
+                    Đây là mẫu liên kết đầu tiên được ghi nhận. Hãy làm mới lại
+                    sau để so sánh liên kết mới hoặc bị mất giữa các lần lấy
+                    mẫu.
+                  </p>
+                ) : null}
                 <div className="flex flex-wrap gap-3">
                   <span>
                     Mới phát hiện:{" "}
@@ -263,7 +275,9 @@ export function BingDetailPanel({ projectId }: { projectId: string }) {
                   <div className="space-y-1">
                     <p className="font-medium">Liên kết mới trong mẫu:</p>
                     {linkHistoryQuery.data.discovered.slice(0, 20).map((r) => (
-                      <div key={`${r.referringDomain}-${r.targetUrl}`}>
+                      <div
+                        key={`${r.referringDomain}-${r.targetUrl}-${r.anchorText ?? ""}`}
+                      >
                         {r.targetUrl} ({r.linkCount} inbound)
                       </div>
                     ))}
@@ -275,7 +289,9 @@ export function BingDetailPanel({ projectId }: { projectId: string }) {
                       Liên kết không còn trong mẫu mới:
                     </p>
                     {linkHistoryQuery.data.lost.slice(0, 20).map((r) => (
-                      <div key={`${r.referringDomain}-${r.targetUrl}`}>
+                      <div
+                        key={`${r.referringDomain}-${r.targetUrl}-${r.anchorText ?? ""}`}
+                      >
                         {r.targetUrl} ({r.linkCount} inbound)
                       </div>
                     ))}

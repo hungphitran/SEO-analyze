@@ -205,7 +205,10 @@ function mapAuditPageForDiff(p: {
   redirectUrl: string | null;
   title: string | null;
   metaDescription: string | null;
+  canonicalUrl: string | null;
+  headerCanonicalUrl: string | null;
   isIndexable: boolean;
+  inlinkCount: number | null;
   inSitemap: boolean;
 }) {
   return {
@@ -214,9 +217,9 @@ function mapAuditPageForDiff(p: {
     redirectUrl: p.redirectUrl,
     title: p.title,
     metaDescription: p.metaDescription,
-    canonicalUrl: null,
+    canonicalUrl: p.canonicalUrl ?? p.headerCanonicalUrl ?? null,
     isIndexable: p.isIndexable,
-    inlinkCount: null,
+    inlinkCount: p.inlinkCount,
     inSitemap: p.inSitemap,
   };
 }
@@ -234,9 +237,11 @@ export const getAuditCrawlDiffFn = createServerFn({ method: "GET" })
       };
     }
     const currentIdx = audits.findIndex((a) => a.id === data.currentAuditId);
+    const earlierAudits = audits.slice(currentIdx + 1);
     const previousAudit = data.previousAuditId
       ? audits.find((a) => a.id === data.previousAuditId)
-      : audits.slice(currentIdx + 1).find((a) => a.id !== currentAudit.id);
+      : (earlierAudits.find((a) => a.status === "completed") ??
+        earlierAudits[0]);
 
     if (!previousAudit) {
       return {

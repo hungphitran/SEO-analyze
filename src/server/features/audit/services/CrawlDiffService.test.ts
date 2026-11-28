@@ -106,4 +106,44 @@ describe("CrawlDiffService", () => {
       false,
     );
   });
+
+  it("does not flag crawled pages with unknown (null) inlinkCount as orphan candidates", () => {
+    const diff = diffCrawlSnapshots({
+      previousComplete: true,
+      currentComplete: true,
+      previousPages: [],
+      currentPages: [
+        {
+          url: "https://example.com/sitemap-unknown-links",
+          statusCode: 200,
+          redirectUrl: null,
+          title: "Unknown",
+          metaDescription: null,
+          canonicalUrl: null,
+          isIndexable: true,
+          inlinkCount: null,
+          inSitemap: true,
+        },
+        {
+          url: "https://example.com/gsc-unknown-links",
+          statusCode: 200,
+          redirectUrl: null,
+          title: "GSC Unknown",
+          metaDescription: null,
+          canonicalUrl: null,
+          isIndexable: true,
+          inlinkCount: null,
+          inSitemap: false,
+        },
+      ],
+      gscKnownUrls: [
+        "https://example.com/gsc-unknown-links",
+        "https://example.com/uncrawled-gsc",
+      ],
+    });
+
+    expect(diff.orphanCandidates.map((o) => o.url)).toEqual([
+      "https://example.com/uncrawled-gsc",
+    ]);
+  });
 });
