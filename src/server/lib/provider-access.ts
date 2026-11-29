@@ -48,7 +48,7 @@ const blockedProviderCallsByName: Record<PaidProviderName, number> = {
   openrouter: 0,
 };
 
-function recordBlockedProviderCall(provider: PaidProviderName): void {
+export function recordBlockedProviderCall(provider: PaidProviderName): void {
   blockedProviderCallsByName[provider] += 1;
 }
 

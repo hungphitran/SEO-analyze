@@ -62,7 +62,7 @@ describe("links to hidden routes", () => {
       ...walk(join(ROOT, "client")),
       ...walk(join(ROOT, "routes")),
     ]) {
-      const rel = relative(ROOT, file);
+      const rel = relative(ROOT, file).replaceAll("\\", "/");
       if (rel.endsWith("routeTree.gen.ts")) continue;
       if (HIDDEN_FEATURE_DIRS.some((dir) => rel.startsWith(dir))) continue;
       if (rel in GATED_LINKS) continue;

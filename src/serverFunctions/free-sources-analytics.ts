@@ -1,8 +1,7 @@
 import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
 import { requireOrgPermission } from "@/server/auth/org-gate";
-import { AuditRepository } from "@/server/features/audit/repositories/AuditRepository";
-import { diffCrawlSnapshots } from "@/server/features/audit/services/CrawlDiffService";
+import { getProjectCrawlDiff } from "@/server/features/audit/services/ProjectCrawlDiffService";
 import { getBingLinkSampleHistory } from "@/server/features/free-sources/services/BingLinkSnapshotService";
 import { KeywordOpportunityRepository } from "@/server/features/free-sources/repositories/KeywordOpportunityRepository";
 import { SeoFactsRepository } from "@/server/features/free-sources/repositories/SeoFactsRepository";
@@ -12,25 +11,20 @@ import {
   previewGeoCsvImport,
   rollbackGeoImportBatch,
 } from "@/server/features/free-sources/services/GeoEvidenceService";
-import { refreshKeywordOpportunitiesFromFacts } from "@/server/features/free-sources/services/KeywordOpportunityService";
-import { syncOwnedSiteFacts } from "@/server/features/free-sources/services/OwnedSiteAnalyticsService";
+import { refreshKeywordOpportunitiesFromFacts } from "@/server/features/free-sources/services/refreshKeywordOpportunities";
+import { syncAllConnectedOwnedSources } from "@/server/features/free-sources/services/syncAllOwnedSources";
+import {
+  acknowledgeSeoAlertEvent,
+  evaluateProjectAlerts,
+  getSeoAlertConfig,
+  listSeoAlertEvents,
+  saveSeoAlertConfig,
+} from "@/server/features/free-sources/services/SeoAlertService";
+import { getSerpCompetitorGap } from "@/server/features/free-sources/services/SerpCompetitorGapService";
 import { requireProjectContext } from "@/serverFunctions/middleware";
 
 const projectOnlySchema = z.object({
   projectId: z.string().min(1),
-});
-
-const syncFactsSchema = z.object({
-  projectId: z.string().min(1),
-  source: z.enum(["gsc", "bing_webmaster", "ga4"]),
-  startDate: z
-    .string()
-    .regex(/^\d{4}-\d{2}-\d{2}$/)
-    .optional(),
-  endDate: z
-    .string()
-    .regex(/^\d{4}-\d{2}-\d{2}$/)
-    .optional(),
 });
 
 const listOpportunitiesSchema = z.object({
@@ -88,20 +82,6 @@ const rollbackGeoSchema = z.object({
   projectId: z.string().min(1),
   batchId: z.string().min(1),
 });
-
-export const syncOwnedSiteFactsFn = createServerFn({ method: "POST" })
-  .middleware(requireProjectContext)
-  .validator(syncFactsSchema)
-  .handler(async ({ data, context }) => {
-    requireOrgPermission(context, { integration: ["manage"] });
-    return syncOwnedSiteFacts({
-      projectId: context.projectId,
-      organizationId: context.organizationId,
-      source: data.source,
-      startDate: data.startDate,
-      endDate: data.endDate,
-    });
-  });
 
 export const refreshKeywordOpportunitiesFn = createServerFn({ method: "POST" })
   .middleware(requireProjectContext)
@@ -199,93 +179,107 @@ const crawlDiffSchema = z.object({
   previousAuditId: z.string().min(1).optional(),
 });
 
-function mapAuditPageForDiff(p: {
-  url: string;
-  statusCode: number | null;
-  redirectUrl: string | null;
-  title: string | null;
-  metaDescription: string | null;
-  canonicalUrl: string | null;
-  headerCanonicalUrl: string | null;
-  isIndexable: boolean;
-  inlinkCount: number | null;
-  inSitemap: boolean;
-}) {
-  return {
-    url: p.url,
-    statusCode: p.statusCode,
-    redirectUrl: p.redirectUrl,
-    title: p.title,
-    metaDescription: p.metaDescription,
-    canonicalUrl: p.canonicalUrl ?? p.headerCanonicalUrl ?? null,
-    isIndexable: p.isIndexable,
-    inlinkCount: p.inlinkCount,
-    inSitemap: p.inSitemap,
-  };
-}
-
 export const getAuditCrawlDiffFn = createServerFn({ method: "GET" })
   .middleware(requireProjectContext)
   .validator(crawlDiffSchema)
-  .handler(async ({ data, context }) => {
-    const audits = await AuditRepository.getAuditsByProject(context.projectId);
-    const currentAudit = audits.find((a) => a.id === data.currentAuditId);
-    if (!currentAudit) {
-      return {
-        available: false as const,
-        reason: "Không tìm thấy bản crawl hiện tại.",
-      };
-    }
-    const currentIdx = audits.findIndex((a) => a.id === data.currentAuditId);
-    const earlierAudits = audits.slice(currentIdx + 1);
-    const previousAudit = data.previousAuditId
-      ? audits.find((a) => a.id === data.previousAuditId)
-      : (earlierAudits.find((a) => a.status === "completed") ??
-        earlierAudits[0]);
-
-    if (!previousAudit) {
-      return {
-        available: false as const,
-        reason: "Cần ít nhất 2 lần crawl để so sánh thay đổi.",
-      };
-    }
-
-    const [prevPages, currPages, gscFacts] = await Promise.all([
-      AuditRepository.getPagesForAudit(previousAudit.id),
-      AuditRepository.getPagesForAudit(currentAudit.id),
-      SeoFactsRepository.listDailyFacts({
-        projectId: context.projectId,
-        source: "gsc",
-        limit: 2000,
-      }),
-    ]);
-
-    const gscKnownUrls = Array.from(
-      new Set(
-        gscFacts
-          .map((f) => f.pageUrl)
-          .filter((u): u is string => typeof u === "string" && u.length > 0),
-      ),
-    );
-
-    const diff = diffCrawlSnapshots({
-      previousPages: prevPages.map(mapAuditPageForDiff),
-      currentPages: currPages.map(mapAuditPageForDiff),
-      previousComplete: previousAudit.status === "completed",
-      currentComplete: currentAudit.status === "completed",
-      gscKnownUrls,
-    });
-
-    return {
-      available: true as const,
-      previousAuditId: previousAudit.id,
-      previousStartedAt: previousAudit.startedAt,
-      currentStartedAt: currentAudit.startedAt,
-      diff,
-    };
-  });
+  .handler(async ({ data, context }) =>
+    getProjectCrawlDiff({
+      projectId: context.projectId,
+      currentAuditId: data.currentAuditId,
+      previousAuditId: data.previousAuditId,
+    }),
+  );
 
 export const getBingLinkHistoryFn = createServerFn({ method: "GET" })
   .middleware(requireProjectContext)
   .validator(projectOnlySchema)
   .handler(async ({ context }) => getBingLinkSampleHistory(context.projectId));
+
+export const syncAllOwnedSiteFactsFn = createServerFn({ method: "POST" })
+  .middleware(requireProjectContext)
+  .validator(projectOnlySchema)
+  .handler(async ({ context }) => {
+    requireOrgPermission(context, { integration: ["manage"] });
+    return syncAllConnectedOwnedSources({
+      projectId: context.projectId,
+      organizationId: context.organizationId,
+    });
+  });
+
+export const getLatestSyncRunsFn = createServerFn({ method: "GET" })
+  .middleware(requireProjectContext)
+  .validator(projectOnlySchema)
+  .handler(async ({ context }) =>
+    SeoFactsRepository.listLatestSyncRunsByProject(context.projectId),
+  );
+
+export const getSerpCompetitorGapFn = createServerFn({ method: "GET" })
+  .middleware(requireProjectContext)
+  .validator(projectOnlySchema)
+  .handler(async ({ context }) =>
+    getSerpCompetitorGap({
+      projectId: context.projectId,
+      projectDomain: context.project.domain ?? null,
+    }),
+  );
+
+const saveAlertConfigSchema = z.object({
+  projectId: z.string().min(1),
+  enabled: z.boolean(),
+  webhookUrl: z.string().max(1000).nullable(),
+  clickDropThresholdPct: z.number().int().min(5).max(90),
+  alertOnNewCriticalIssues: z.boolean(),
+  alertOnCwvDegradation: z.boolean(),
+});
+
+const acknowledgeAlertSchema = z.object({
+  projectId: z.string().min(1),
+  eventId: z.string().min(1),
+});
+
+export const getSeoAlertConfigFn = createServerFn({ method: "GET" })
+  .middleware(requireProjectContext)
+  .validator(projectOnlySchema)
+  .handler(async ({ context }) => getSeoAlertConfig(context.projectId));
+
+export const saveSeoAlertConfigFn = createServerFn({ method: "POST" })
+  .middleware(requireProjectContext)
+  .validator(saveAlertConfigSchema)
+  .handler(async ({ data, context }) => {
+    requireOrgPermission(context, { integration: ["manage"] });
+    return saveSeoAlertConfig({
+      projectId: context.projectId,
+      organizationId: context.organizationId,
+      enabled: data.enabled,
+      webhookUrl: data.webhookUrl,
+      clickDropThresholdPct: data.clickDropThresholdPct,
+      alertOnNewCriticalIssues: data.alertOnNewCriticalIssues,
+      alertOnCwvDegradation: data.alertOnCwvDegradation,
+    });
+  });
+
+export const listSeoAlertEventsFn = createServerFn({ method: "GET" })
+  .middleware(requireProjectContext)
+  .validator(projectOnlySchema)
+  .handler(async ({ context }) => listSeoAlertEvents(context.projectId));
+
+export const evaluateSeoAlertsNowFn = createServerFn({ method: "POST" })
+  .middleware(requireProjectContext)
+  .validator(projectOnlySchema)
+  .handler(async ({ context }) => {
+    requireOrgPermission(context, { integration: ["manage"] });
+    return evaluateProjectAlerts({
+      projectId: context.projectId,
+      organizationId: context.organizationId,
+    });
+  });
+
+export const acknowledgeSeoAlertFn = createServerFn({ method: "POST" })
+  .middleware(requireProjectContext)
+  .validator(acknowledgeAlertSchema)
+  .handler(async ({ data, context }) =>
+    acknowledgeSeoAlertEvent({
+      projectId: context.projectId,
+      eventId: data.eventId,
+    }),
+  );

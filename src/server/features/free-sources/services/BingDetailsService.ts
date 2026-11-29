@@ -1,7 +1,11 @@
 import { BingWebmasterConnectionRepository } from "@/server/features/free-sources/repositories/BingWebmasterConnectionRepository";
 import { recordBingLinkSnapshot } from "@/server/features/free-sources/services/BingLinkSnapshotService";
 import { AppError } from "@/server/lib/errors";
-import { bingRefreshMessage } from "@/server/lib/free-sources/bing";
+import {
+  bingRefreshMessage,
+  getBingQueryStats,
+  type BingQuerySummary,
+} from "@/server/lib/free-sources/bing";
 import {
   getBingCrawlIssues,
   getBingLinkCounts,
@@ -41,6 +45,7 @@ export async function getBingSiteDetails(input: { projectId: string }): Promise<
       connected: true;
       siteUrl: string;
       error: string | null;
+      queries: BingSectionResult<BingQuerySummary> | null;
       pages: BingSectionResult<BingPageSummary> | null;
       links: BingSectionResult<BingLinkCountsSummary> | null;
       crawlIssues: BingSectionResult<BingCrawlIssuesSummary> | null;
@@ -57,6 +62,7 @@ export async function getBingSiteDetails(input: { projectId: string }): Promise<
       connected: true,
       siteUrl: connection.siteUrl,
       error: opened.message,
+      queries: null,
       pages: null,
       links: null,
       crawlIssues: null,
@@ -79,6 +85,14 @@ export async function getBingSiteDetails(input: { projectId: string }): Promise<
   };
 
   // Run sequentially to avoid triggering Bing's shared-IP throttling on bursts.
+  const queries = await settle(() =>
+    getBingQueryStats({
+      apiKey,
+      siteUrl: connection.siteUrl,
+      sinceMs,
+      limit: QUERY_LIMIT,
+    }),
+  );
   const pages = await settle(() =>
     getBingPageStats({
       apiKey,
@@ -119,8 +133,35 @@ export async function getBingSiteDetails(input: { projectId: string }): Promise<
     connected: true,
     siteUrl: connection.siteUrl,
     error: null,
+    queries,
     pages,
     links,
     crawlIssues,
   };
+}
+
+/** Captures a single Bing Webmaster backlink sample snapshot for diffing over time. */
+export async function captureBingLinkSnapshotForProject(projectId: string) {
+  const connection =
+    await BingWebmasterConnectionRepository.getByProjectId(projectId);
+  if (!connection) return null;
+  const opened = await openBingApiKey(connection.encryptedApiKey);
+  if (!opened.ok) return null;
+  const links = await getBingLinkCounts({
+    apiKey: opened.apiKey,
+    siteUrl: connection.siteUrl,
+    limit: QUERY_LIMIT,
+  });
+  if (links.links.length === 0) return null;
+  return recordBingLinkSnapshot({
+    projectId,
+    organizationId: connection.organizationId,
+    rows: links.links.map((item) => ({
+      targetUrl: item.url,
+      referringDomain: connection.siteUrl,
+      referringUrl: null,
+      anchorText: null,
+      linkCount: item.count,
+    })),
+  });
 }

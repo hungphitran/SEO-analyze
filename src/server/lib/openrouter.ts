@@ -6,8 +6,14 @@ import {
 } from "@openrouter/ai-sdk-provider";
 import { wrapLanguageModel } from "ai";
 import { isEveryAppAuthMode } from "@/lib/auth-mode";
+import { AppError } from "@/server/lib/errors";
 import { gatewayCallFor } from "@/server/lib/gateway-attribution";
+import {
+  assertPaidProviderAllowed,
+  recordBlockedProviderCall,
+} from "@/server/lib/provider-access";
 import { getEnvValueSync, getWorkersEnv } from "@/server/lib/runtime-env";
+import { isFreeSourcesOnlyValue } from "@/shared/free-sources-mode";
 
 /**
  * How a deployment reaches OpenRouter: with its own key, or behind an Every
@@ -39,6 +45,9 @@ function gatewayOpenRouterFetch(env: object): typeof fetch {
  * samAccess.
  */
 export function getOpenRouterAccess(env: object): OpenRouterAccess | null {
+  if (isFreeSourcesOnlyValue(getEnvValueSync(env, "FREE_SOURCES_ONLY"))) {
+    return null;
+  }
   if (isBehindEveryAppGateway(env)) {
     try {
       return { gatewayFetch: gatewayOpenRouterFetch(env) };
@@ -58,6 +67,14 @@ export function buildSamChatModel(
   env: object,
   reasoningEffort: "max" | "low",
 ): LanguageModelV3 {
+  if (isFreeSourcesOnlyValue(getEnvValueSync(env, "FREE_SOURCES_ONLY"))) {
+    recordBlockedProviderCall("openrouter");
+    throw new AppError(
+      "PAID_SOURCE_DISABLED",
+      "Paid provider 'openrouter' is disabled in FREE_SOURCES_ONLY mode.",
+      { provider: "openrouter", diagnosticCode: "PAID_SOURCE_DISABLED" },
+    );
+  }
   const access = getOpenRouterAccess(env);
   if (!access) {
     throw new Error("OPENROUTER_API_KEY is required for the SAM agent");
@@ -71,6 +88,7 @@ export function buildSamChatModel(
 
 /** For server code: the access, or the error a missing key always threw. */
 export async function requireOpenRouterAccess(): Promise<OpenRouterAccess> {
+  await assertPaidProviderAllowed("openrouter");
   const access = getOpenRouterAccess((await getWorkersEnv()) ?? {});
   if (!access) {
     throw new Error(

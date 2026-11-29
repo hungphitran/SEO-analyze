@@ -316,6 +316,13 @@
       "when": 1794815387937,
       "tag": "0044_kind_miss_america",
       "breakpoints": true
+    },
+    {
+      "idx": 45,
+      "version": "7",
+      "when": 1795944683758,
+      "tag": "0045_red_sumo",
+      "breakpoints": true
     }
   ]
 }

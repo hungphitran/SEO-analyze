@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 
 vi.mock("cloudflare:workers", () => ({ env: {} }));
 
+import { buildGroundingQueryCrossCheck } from "./geoReadinessAndCrossCheck";
 import { escapeCsvFormula, previewGeoCsvImport } from "./GeoEvidenceService";
 
 describe("GeoEvidenceService", () => {
@@ -48,5 +49,49 @@ describe("GeoEvidenceService", () => {
     expect(escapeCsvFormula("-2+3")).toBe("'-2+3");
     expect(escapeCsvFormula("@SUM(A1)")).toBe("'@SUM(A1)");
     expect(escapeCsvFormula("normal text")).toBe("normal text");
+  });
+
+  it("cross-checks Bing Grounding queries against GSC without summing metrics", () => {
+    const cross = buildGroundingQueryCrossCheck(
+      [
+        {
+          queryOrTopic: "Best SEO Audit",
+          metricValue: 14,
+          pageUrl: "https://example.com/audit",
+        },
+        {
+          queryOrTopic: "copilot grounding prompt",
+          metricValue: 8,
+          pageUrl: "https://example.com/ai",
+        },
+      ],
+      [
+        { query: "best seo audit", clicks: 120, impressions: 3000 },
+        { query: "keyword research tool", clicks: 90, impressions: 4500 },
+      ],
+    );
+
+    expect(cross.aiOnlyQueries).toEqual([
+      {
+        query: "copilot grounding prompt",
+        bingCitations: 8,
+        citedPagesCount: 1,
+      },
+    ]);
+    expect(cross.dualSurfaceQueries).toEqual([
+      {
+        query: "Best SEO Audit",
+        bingCitations: 14,
+        gscClicks: 120,
+        gscImpressions: 3000,
+      },
+    ]);
+    expect(cross.gscOnlyTopQueries).toEqual([
+      {
+        query: "keyword research tool",
+        gscClicks: 90,
+        gscImpressions: 4500,
+      },
+    ]);
   });
 });

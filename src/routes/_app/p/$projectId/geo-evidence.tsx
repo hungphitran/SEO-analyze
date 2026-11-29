@@ -5,6 +5,7 @@ import { toast } from "sonner";
 import { CardShell } from "@/client/components/CardShell";
 import { QueryError } from "@/client/components/QueryState";
 import { Button } from "@/client/components/ui/button";
+import { GeoReadinessSection } from "@/client/features/integrations/GeoReadinessSection";
 import { getStandardErrorMessage } from "@/client/lib/error-messages";
 import {
   commitGeoCsvFn,
@@ -141,6 +142,8 @@ function GeoEvidenceRoute() {
           )}
         </CardShell>
       </div>
+
+      <GeoReadinessSection summary={summary} />
 
       <CardShell title="Nhập báo cáo CSV từ Bing Webmaster / Search Console">
         <div className="space-y-4">

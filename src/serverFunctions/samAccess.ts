@@ -1,5 +1,6 @@
 import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
+import { isFreeSourcesOnly } from "@/server/lib/free-sources/mode";
 import { getOpenRouterAccess } from "@/server/lib/openrouter";
 import {
   getWorkersEnv,
@@ -9,6 +10,8 @@ import { requireProjectContext } from "@/serverFunctions/middleware";
 
 const OPENROUTER_KEY_MISSING_MESSAGE =
   "OPENROUTER_API_KEY is not set for this deployment yet. Add it to your environment, restart OpenSEO, then confirm here.";
+const OPENROUTER_FREE_MODE_MESSAGE =
+  "Trợ lý AI trả phí (OpenRouter) đã tắt trong chế độ FREE_SOURCES_ONLY.";
 
 const projectScopedSchema = z.object({ projectId: z.string().min(1) });
 
@@ -24,6 +27,9 @@ export const getSamAccessSetupStatus = createServerFn({ method: "GET" })
   .middleware(requireProjectContext)
   .validator(projectScopedSchema)
   .handler(async (): Promise<SamAccessStatus> => {
+    if (await isFreeSourcesOnly()) {
+      return { enabled: false, errorMessage: OPENROUTER_FREE_MODE_MESSAGE };
+    }
     if (await isHostedServerAuthMode()) {
       return { enabled: true, errorMessage: null };
     }

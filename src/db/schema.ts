@@ -158,4 +158,6 @@ export const {
   geoImportBatches,
   geoDailyFacts,
   bingLinkSnapshots,
+  seoAlertConfigs,
+  seoAlertEvents,
 } = schema;

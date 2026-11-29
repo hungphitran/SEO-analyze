@@ -78,4 +78,43 @@ describe("KeywordOpportunityService", () => {
       "commercial",
     );
   });
+
+  it("boosts near-top/decaying opportunities and tags CWV bottlenecks", () => {
+    const baseOps = detectKeywordOpportunities([
+      {
+        query: "slow page keyword",
+        targetUrl: "https://example.com/slow",
+        clicks: 25,
+        impressions: 1000,
+        ctr: 0.025,
+        averagePosition: 7,
+        previousImpressions: 2000,
+        cwvBottleneck: false,
+      },
+    ]);
+    const cwvOps = detectKeywordOpportunities([
+      {
+        query: "slow page keyword",
+        targetUrl: "https://example.com/slow",
+        clicks: 25,
+        impressions: 1000,
+        ctr: 0.025,
+        averagePosition: 7,
+        previousImpressions: 2000,
+        cwvBottleneck: true,
+        cwvNote: "PSI Mobile 32",
+      },
+    ]);
+
+    const baseNearTop = baseOps.find((o) => o.rule === "near_top");
+    const cwvNearTop = cwvOps.find((o) => o.rule === "near_top");
+    expect(cwvNearTop?.evidence.cwvBottleneck).toBe(true);
+    expect(cwvNearTop?.evidence.cwvNote).toBe("PSI Mobile 32");
+    expect(cwvNearTop?.whySuggested).toContain(
+      "[CWV Bottleneck: PSI Mobile 32]",
+    );
+    expect(cwvNearTop?.score).toBe(
+      Math.min(100, (baseNearTop?.score ?? 0) + 5),
+    );
+  });
 });

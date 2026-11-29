@@ -2,37 +2,33 @@ import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { createFileRoute } from "@tanstack/react-router";
 import { toast } from "sonner";
-import { CardShell } from "@/client/components/CardShell";
-import { QueryError } from "@/client/components/QueryState";
 import { Button } from "@/client/components/ui/button";
+import {
+  ClustersPanel,
+  downloadCsv,
+  OpportunitiesTableCard,
+  RULE_LABELS,
+  SerpCompetitorGapPanel,
+  STATUS_LABELS,
+  UnacknowledgedAlertsBanner,
+  type StatusValue,
+} from "@/client/features/integrations/OpportunitiesPanels";
 import { getStandardErrorMessage } from "@/client/lib/error-messages";
 import {
+  acknowledgeSeoAlertFn,
+  getLatestSyncRunsFn,
+  getSerpCompetitorGapFn,
   listKeywordClustersFn,
   listKeywordOpportunitiesFn,
+  listSeoAlertEventsFn,
   refreshKeywordOpportunitiesFn,
-  syncOwnedSiteFactsFn,
+  syncAllOwnedSiteFactsFn,
   updateOpportunityActionFn,
 } from "@/serverFunctions/free-sources-analytics";
 
 export const Route = createFileRoute("/_app/p/$projectId/opportunities")({
   component: KeywordOpportunitiesRoute,
 });
-
-const RULE_LABELS: Record<string, string> = {
-  ctr_opportunity: "Cơ hội CTR",
-  near_top: "Sắp lên top (4–20)",
-  decaying: "Đang suy giảm",
-  growing: "Đang tăng trưởng",
-  cannibalization: "Ứng viên cannibalization",
-  content_gap: "Khoảng trống nội dung",
-};
-
-const STATUS_LABELS: Record<string, string> = {
-  new: "Mới",
-  in_progress: "Đang xử lý",
-  resolved: "Đã xử lý",
-  ignored: "Bỏ qua",
-};
 
 type RuleValue =
   | "ctr_opportunity"
@@ -41,7 +37,6 @@ type RuleValue =
   | "growing"
   | "cannibalization"
   | "content_gap";
-type StatusValue = "new" | "in_progress" | "resolved" | "ignored";
 
 function parseRule(val: string): RuleValue | undefined {
   if (
@@ -57,7 +52,7 @@ function parseRule(val: string): RuleValue | undefined {
   return undefined;
 }
 
-function parseStatus(val: string): StatusValue | undefined {
+function parseStatusFilter(val: string): StatusValue | undefined {
   if (
     val === "new" ||
     val === "in_progress" ||
@@ -74,15 +69,15 @@ function KeywordOpportunitiesRoute() {
   const queryClient = useQueryClient();
   const [ruleFilter, setRuleFilter] = useState<string>("");
   const [statusFilter, setStatusFilter] = useState<string>("");
-  const [activeTab, setActiveTab] = useState<"opportunities" | "clusters">(
-    "opportunities",
-  );
+  const [activeTab, setActiveTab] = useState<
+    "opportunities" | "clusters" | "serp_gap"
+  >("opportunities");
 
   const oppQuery = useQuery({
     queryKey: ["keyword-opportunities", projectId, ruleFilter, statusFilter],
     queryFn: () => {
       const rule = parseRule(ruleFilter);
-      const status = parseStatus(statusFilter);
+      const status = parseStatusFilter(statusFilter);
       return listKeywordOpportunitiesFn({
         data: {
           projectId,
@@ -99,11 +94,50 @@ function KeywordOpportunitiesRoute() {
     queryFn: () => listKeywordClustersFn({ data: { projectId } }),
   });
 
-  const syncGscMutation = useMutation({
-    mutationFn: () =>
-      syncOwnedSiteFactsFn({ data: { projectId, source: "gsc" } }),
-    onSuccess: (res) => {
-      toast.success(`Đã đồng bộ ${res?.rowCount ?? 0} dòng dữ liệu GSC.`);
+  const syncRunsQuery = useQuery({
+    queryKey: ["latest-sync-runs", projectId],
+    queryFn: () => getLatestSyncRunsFn({ data: { projectId } }),
+  });
+
+  const serpGapQuery = useQuery({
+    queryKey: ["serp-competitor-gap", projectId],
+    queryFn: () => getSerpCompetitorGapFn({ data: { projectId } }),
+  });
+
+  const alertsQuery = useQuery({
+    queryKey: ["seo-alert-events", projectId],
+    queryFn: () => listSeoAlertEventsFn({ data: { projectId } }),
+  });
+
+  const syncAllMutation = useMutation({
+    mutationFn: () => syncAllOwnedSiteFactsFn({ data: { projectId } }),
+    onSuccess: async (res) => {
+      await queryClient.invalidateQueries({
+        queryKey: ["latest-sync-runs", projectId],
+      });
+      const okSources = res.sources.filter((s) => s.connected && s.ok);
+      const totalRows = okSources.reduce((sum, s) => sum + s.rowCount, 0);
+      const failedSources = res.sources.filter((s) => s.connected && !s.ok);
+      if (failedSources.length > 0) {
+        toast.warning(
+          `Đã đồng bộ ${totalRows} dòng (${okSources.length} nguồn OK, ${failedSources.length} nguồn lỗi).`,
+        );
+      } else {
+        toast.success(
+          `Đã đồng bộ ${totalRows} dòng từ ${okSources.length} nguồn kết nối.`,
+        );
+      }
+    },
+    onError: (err) => toast.error(getStandardErrorMessage(err)),
+  });
+
+  const ackAlertMutation = useMutation({
+    mutationFn: (eventId: string) =>
+      acknowledgeSeoAlertFn({ data: { projectId, eventId } }),
+    onSuccess: async () => {
+      await queryClient.invalidateQueries({
+        queryKey: ["seo-alert-events", projectId],
+      });
     },
     onError: (err) => toast.error(getStandardErrorMessage(err)),
   });
@@ -127,10 +161,7 @@ function KeywordOpportunitiesRoute() {
   });
 
   const updateActionMutation = useMutation({
-    mutationFn: (input: {
-      opportunityId: string;
-      status: "new" | "in_progress" | "resolved" | "ignored";
-    }) =>
+    mutationFn: (input: { opportunityId: string; status: StatusValue }) =>
       updateOpportunityActionFn({
         data: {
           projectId,
@@ -147,27 +178,101 @@ function KeywordOpportunitiesRoute() {
     onError: (err) => toast.error(getStandardErrorMessage(err)),
   });
 
+  const unacknowledgedAlerts = (alertsQuery.data ?? []).filter(
+    (a) => !a.acknowledgedAt,
+  );
+
+  const handleExportCsv = () => {
+    if (activeTab === "opportunities" && oppQuery.data) {
+      downloadCsv(
+        `opportunities-${projectId}.csv`,
+        ["Query", "Target URL", "Rule", "Score", "Status", "Reason"],
+        oppQuery.data.map((r) => [
+          r.query,
+          r.targetUrl ?? "",
+          RULE_LABELS[r.rule] ?? r.rule,
+          r.score ?? "",
+          STATUS_LABELS[r.status] ?? r.status,
+          r.whySuggested,
+        ]),
+      );
+    } else if (activeTab === "clusters" && clustersQuery.data) {
+      downloadCsv(
+        `clusters-${projectId}.csv`,
+        ["Cluster", "Intent", "Keywords Count", "Members"],
+        clustersQuery.data.map((c) => [
+          c.name,
+          c.intent,
+          c.evidenceCount,
+          c.members.map((m) => m.query).join("; "),
+        ]),
+      );
+    }
+  };
+
   return (
     <div className="space-y-6 p-4 md:p-6">
+      <UnacknowledgedAlertsBanner
+        alerts={unacknowledgedAlerts}
+        onAcknowledge={(eventId) => ackAlertMutation.mutate(eventId)}
+      />
+
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h1 className="text-2xl font-semibold">
             Cơ hội từ khóa (Dữ liệu sở hữu)
           </h1>
           <p className="text-sm text-muted-foreground">
-            Phát hiện cơ hội từ dữ liệu GSC thực của website. Không tạo search
-            volume, KD hay CPC giả.
+            Phát hiện cơ hội từ dữ liệu GSC, Bing, GA4, CWV &amp; SERP thực của
+            website. Không tạo search volume, KD hay CPC giả.
           </p>
+          {syncRunsQuery.data && (
+            <div className="mt-1.5 flex flex-wrap gap-2 text-[11px] text-muted-foreground">
+              {(["gsc", "bing_webmaster", "ga4"] as const).map((src) => {
+                const run = syncRunsQuery.data[src];
+                const label =
+                  src === "gsc"
+                    ? "GSC"
+                    : src === "bing_webmaster"
+                      ? "Bing"
+                      : "GA4";
+                return (
+                  <span key={src} className="rounded border px-1.5 py-0.5">
+                    {label}:{" "}
+                    {run?.completedAt
+                      ? `${run.rowCount} dòng (${run.completedAt.slice(0, 10)})`
+                      : "Chưa đồng bộ"}
+                  </span>
+                );
+              })}
+            </div>
+          )}
         </div>
         <div className="flex flex-wrap gap-2">
           <Button
             type="button"
             variant="outline"
-            onClick={() => syncGscMutation.mutate()}
-            disabled={syncGscMutation.isPending}
+            onClick={() => syncAllMutation.mutate()}
+            disabled={syncAllMutation.isPending}
           >
-            {syncGscMutation.isPending ? "Đang đồng bộ GSC..." : "Đồng bộ GSC"}
+            {syncAllMutation.isPending
+              ? "Đang đồng bộ..."
+              : "Đồng bộ tất cả nguồn"}
           </Button>
+          {(activeTab === "opportunities" || activeTab === "clusters") && (
+            <Button
+              type="button"
+              variant="outline"
+              onClick={handleExportCsv}
+              disabled={
+                activeTab === "opportunities"
+                  ? !oppQuery.data?.length
+                  : !clustersQuery.data?.length
+              }
+            >
+              Xuất CSV
+            </Button>
+          )}
           <Button
             type="button"
             onClick={() => refreshOppMutation.mutate()}
@@ -197,156 +302,42 @@ function KeywordOpportunitiesRoute() {
         >
           Nhóm từ khóa & Ý định ({clustersQuery.data?.length ?? 0})
         </Button>
+        <Button
+          type="button"
+          variant={activeTab === "serp_gap" ? "default" : "ghost"}
+          size="sm"
+          onClick={() => setActiveTab("serp_gap")}
+        >
+          Đối thủ SERP &amp; Content Gap (
+          {serpGapQuery.data?.contentGapCandidates.length ?? 0})
+        </Button>
       </div>
 
       {activeTab === "opportunities" ? (
-        <CardShell
-          title="Action Backlog & Chấm điểm minh bạch (v1.0)"
-          action={
-            <div className="flex flex-wrap gap-2">
-              <select
-                className="rounded-md border bg-background px-2 py-1 text-xs"
-                value={ruleFilter}
-                onChange={(e) => setRuleFilter(e.target.value)}
-                aria-label="Lọc theo loại cơ hội"
-              >
-                <option value="">Tất cả quy tắc</option>
-                {Object.entries(RULE_LABELS).map(([k, v]) => (
-                  <option key={k} value={k}>
-                    {v}
-                  </option>
-                ))}
-              </select>
-              <select
-                className="rounded-md border bg-background px-2 py-1 text-xs"
-                value={statusFilter}
-                onChange={(e) => setStatusFilter(e.target.value)}
-                aria-label="Lọc theo trạng thái"
-              >
-                <option value="">Tất cả trạng thái</option>
-                {Object.entries(STATUS_LABELS).map(([k, v]) => (
-                  <option key={k} value={k}>
-                    {v}
-                  </option>
-                ))}
-              </select>
-            </div>
+        <OpportunitiesTableCard
+          data={oppQuery.data}
+          isError={oppQuery.isError}
+          error={oppQuery.error}
+          ruleFilter={ruleFilter}
+          statusFilter={statusFilter}
+          onRuleFilterChange={setRuleFilter}
+          onStatusFilterChange={setStatusFilter}
+          onStatusUpdate={(opportunityId, status) =>
+            updateActionMutation.mutate({ opportunityId, status })
           }
-        >
-          {oppQuery.isError ? (
-            <QueryError
-              error={oppQuery.error}
-              fallback="Không thể tải danh sách cơ hội từ khóa."
-            />
-          ) : !oppQuery.data ? (
-            <p className="text-sm text-muted-foreground">Đang tải...</p>
-          ) : oppQuery.data.length === 0 ? (
-            <p className="text-sm text-muted-foreground">
-              Chưa có cơ hội nào. Hãy đồng bộ GSC và nhấn &ldquo;Phân tích cơ
-              hội&rdquo;.
-            </p>
-          ) : (
-            <div className="overflow-x-auto">
-              <table className="w-full text-left text-sm">
-                <thead>
-                  <tr className="border-b text-xs text-muted-foreground">
-                    <th className="py-2 pr-3">Truy vấn</th>
-                    <th className="py-2 pr-3">Loại</th>
-                    <th className="py-2 pr-3">Điểm</th>
-                    <th className="py-2 pr-3">Lý do & Bằng chứng</th>
-                    <th className="py-2">Trạng thái</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {oppQuery.data.map((row) => (
-                    <tr key={row.id} className="border-b align-top">
-                      <td className="py-2.5 pr-3 font-medium">
-                        <div>{row.query}</div>
-                        {row.targetUrl && (
-                          <div className="text-xs text-muted-foreground break-all">
-                            {row.targetUrl}
-                          </div>
-                        )}
-                      </td>
-                      <td className="py-2.5 pr-3 text-xs">
-                        {RULE_LABELS[row.rule] ?? row.rule}
-                      </td>
-                      <td className="py-2.5 pr-3 font-mono text-xs">
-                        {row.score !== null ? row.score.toFixed(1) : "—"}
-                        {row.partialScore ? " (partial)" : ""}
-                      </td>
-                      <td className="py-2.5 pr-3 text-xs text-muted-foreground max-w-md">
-                        {row.whySuggested}
-                      </td>
-                      <td className="py-2.5">
-                        <select
-                          className="rounded-md border bg-background px-2 py-1 text-xs"
-                          value={row.status}
-                          aria-label={`Trạng thái cho ${row.query}`}
-                          onChange={(e) => {
-                            const nextStatus = parseStatus(e.target.value);
-                            if (nextStatus) {
-                              updateActionMutation.mutate({
-                                opportunityId: row.id,
-                                status: nextStatus,
-                              });
-                            }
-                          }}
-                        >
-                          {Object.entries(STATUS_LABELS).map(([k, v]) => (
-                            <option key={k} value={k}>
-                              {v}
-                            </option>
-                          ))}
-                        </select>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          )}
-        </CardShell>
+        />
+      ) : activeTab === "clusters" ? (
+        <ClustersPanel
+          data={clustersQuery.data}
+          isError={clustersQuery.isError}
+          error={clustersQuery.error}
+        />
       ) : (
-        <CardShell title="Nhóm từ khóa theo quy tắc (Không dùng AI trả phí)">
-          {clustersQuery.isError ? (
-            <QueryError
-              error={clustersQuery.error}
-              fallback="Không thể tải nhóm từ khóa."
-            />
-          ) : !clustersQuery.data || clustersQuery.data.length === 0 ? (
-            <p className="text-sm text-muted-foreground">
-              Chưa có cụm từ khóa nào. Nhấn &ldquo;Phân tích cơ hội&rdquo; để
-              tạo cụm từ dữ liệu GSC.
-            </p>
-          ) : (
-            <div className="grid gap-3 md:grid-cols-2">
-              {clustersQuery.data.map((cluster) => (
-                <div
-                  key={cluster.id}
-                  className="rounded-lg border p-3 text-sm space-y-1.5"
-                >
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="font-medium">{cluster.name}</span>
-                    <span className="rounded bg-muted px-2 py-0.5 text-xs">
-                      {cluster.intent} • {cluster.evidenceCount} từ khóa
-                    </span>
-                  </div>
-                  <div className="flex flex-wrap gap-1.5 pt-1">
-                    {cluster.members.slice(0, 8).map((m) => (
-                      <span
-                        key={m.query}
-                        className="rounded border px-1.5 py-0.5 text-xs text-muted-foreground"
-                      >
-                        {m.query}
-                      </span>
-                    ))}
-                  </div>
-                </div>
-              ))}
-            </div>
-          )}
-        </CardShell>
+        <SerpCompetitorGapPanel
+          data={serpGapQuery.data}
+          isError={serpGapQuery.isError}
+          error={serpGapQuery.error}
+        />
       )}
     </div>
   );

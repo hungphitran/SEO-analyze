@@ -124,6 +124,35 @@ export const SeoFactsRepository = {
       .limit(limit);
   },
 
+  async listLatestSyncRunsByProject(projectId: string) {
+    const rows = await db
+      .select()
+      .from(sourceSyncRuns)
+      .where(eq(sourceSyncRuns.projectId, projectId))
+      .orderBy(desc(sourceSyncRuns.requestedAt))
+      .limit(50);
+
+    const latestBySource = new Map<SyncSource, (typeof rows)[number]>();
+    for (const row of rows) {
+      if (
+        row.source === "gsc" ||
+        row.source === "bing_webmaster" ||
+        row.source === "ga4" ||
+        row.source === "bing_links"
+      ) {
+        if (!latestBySource.has(row.source)) {
+          latestBySource.set(row.source, row);
+        }
+      }
+    }
+    return {
+      gsc: latestBySource.get("gsc") ?? null,
+      bing_webmaster: latestBySource.get("bing_webmaster") ?? null,
+      ga4: latestBySource.get("ga4") ?? null,
+      bing_links: latestBySource.get("bing_links") ?? null,
+    };
+  },
+
   async upsertDailyFacts(facts: SeoDailyFactInsert[]) {
     if (facts.length === 0) return 0;
     const now = new Date().toISOString();

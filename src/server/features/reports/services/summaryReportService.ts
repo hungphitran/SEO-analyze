@@ -1,4 +1,9 @@
+import { getProjectCrawlDiff } from "@/server/features/audit/services/ProjectCrawlDiffService";
 import { DashboardService } from "@/server/features/dashboard/services/DashboardService";
+import { KeywordOpportunityRepository } from "@/server/features/free-sources/repositories/KeywordOpportunityRepository";
+import { getGeoEvidenceSummary } from "@/server/features/free-sources/services/GeoEvidenceService";
+import { getCruxVitals } from "@/server/features/free-sources/services/RealUserSignalsService";
+import { rateCruxMetric } from "@/shared/real-user-signals";
 import {
   buildDecliningPages,
   buildStrikingDistanceRows,
@@ -88,19 +93,94 @@ export async function createSummaryReport(input: {
   projectName: string;
   domain: string | null;
 }): Promise<{ reportId: string; title: string; created: boolean }> {
-  const [gsc, overview] = await Promise.all([
-    collectGsc(input.projectId),
-    DashboardService.getOverview({
-      projectId: input.projectId,
-      domain: input.domain,
-    }),
-  ]);
+  const [gsc, overview, opportunities, crawlDiffRes, cruxRes, geoRes] =
+    await Promise.all([
+      collectGsc(input.projectId),
+      DashboardService.getOverview({
+        projectId: input.projectId,
+        domain: input.domain,
+      }),
+      KeywordOpportunityRepository.list({
+        projectId: input.projectId,
+        limit: 10,
+      }).catch(() => []),
+      getProjectCrawlDiff({ projectId: input.projectId }).catch(() => null),
+      getCruxVitals({ domain: input.domain }).catch(() => null),
+      getGeoEvidenceSummary(input.projectId).catch(() => null),
+    ]);
+
+  const crawlDiff: SummaryReportInput["crawlDiff"] =
+    crawlDiffRes && crawlDiffRes.available
+      ? {
+          addedCount: crawlDiffRes.diff.changes.filter(
+            (c) => c.changeType === "new_url",
+          ).length,
+          removedCount: crawlDiffRes.diff.changes.filter(
+            (c) => c.changeType === "removed_url",
+          ).length,
+          statusRegressionsCount: crawlDiffRes.diff.changes.filter(
+            (c) =>
+              c.changeType === "status_changed" && c.severity === "critical",
+          ).length,
+          noindexChangesCount: crawlDiffRes.diff.changes.filter(
+            (c) => c.changeType === "noindex_appeared",
+          ).length,
+          orphanGscUrlsCount: crawlDiffRes.diff.orphanCandidates.filter(
+            (o) => o.source === "gsc",
+          ).length,
+          sampleOrphanUrls: crawlDiffRes.diff.orphanCandidates
+            .filter((o) => o.source === "gsc")
+            .slice(0, 10)
+            .map((o) => o.url),
+        }
+      : null;
+
+  let crux: SummaryReportInput["crux"] = null;
+  if (cruxRes && cruxRes.state === "ready" && cruxRes.origin.status === "ok") {
+    const metrics = cruxRes.origin.record.metrics;
+    const lcpMs = metrics.lcp?.p75 ?? null;
+    const inpMs = metrics.inp?.p75 ?? null;
+    const cls = metrics.cls?.p75 ?? null;
+    const ratings = [
+      rateCruxMetric("lcp", lcpMs),
+      rateCruxMetric("inp", inpMs),
+      rateCruxMetric("cls", cls),
+    ].filter((r): r is NonNullable<typeof r> => r !== null);
+    const overallCategory = ratings.includes("poor")
+      ? "Poor"
+      : ratings.includes("needs-improvement")
+        ? "Needs Improvement"
+        : ratings.length > 0
+          ? "Good"
+          : null;
+    crux = { lcpMs, inpMs, cls, overallCategory };
+  }
+
+  const geoEvidence: SummaryReportInput["geoEvidence"] =
+    geoRes && (geoRes.bingAi.rowCount > 0 || geoRes.googleGenAi.rowCount > 0)
+      ? {
+          bingCitations: geoRes.bingAi.totalCitations,
+          bingCitedPages: geoRes.bingAi.distinctCitedPages,
+          googleGenAiImpressions: geoRes.googleGenAi.totalImpressions,
+          googleGenAiPages: geoRes.googleGenAi.distinctPages,
+        }
+      : null;
+
   const report = renderSummaryReport({
     projectName: input.projectName,
     domain: input.domain,
     generatedAt: new Date().toISOString(),
     gsc,
     audit: overview.audit,
+    opportunities: opportunities.map((o) => ({
+      query: o.query,
+      rule: o.rule,
+      score: o.score,
+      whySuggested: o.whySuggested,
+    })),
+    crawlDiff,
+    crux,
+    geoEvidence,
   });
   const existing = await ReportRepository.findReportByTitle(
     input.projectId,

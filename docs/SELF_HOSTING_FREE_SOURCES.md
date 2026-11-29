@@ -142,14 +142,18 @@ restores everything. The single source of truth is
 | Rank tracking: volume / KD / CPC columns and filters, "Update keyword stats", keyword suggestions after adding a domain, city-level targeting for new domains | Metrics and city lists come from DataForSEO (SerpApi/OpenSERP target countries only) |
 | Search performance: "Save as keywords"                                                                                                                        | Its destination (Saved keywords) is hidden                                           |
 
-| Kept                                                                                 | Served by                                     |
-| ------------------------------------------------------------------------------------ | --------------------------------------------- |
-| Dashboard (overview, Keywords tab, new queries, Search Console and audit cards)      | Google Search Console, site audit             |
-| Rank tracking (positions, history, SERP explorer, SERP features, competitor overlap) | SerpApi (`SERP_PROVIDER=serpapi`) or OpenSERP |
-| Search performance (including GA4 × GSC conversion opportunities)                    | Google Search Console, GA4 (+ Bing Webmaster) |
-| Site audit and Lighthouse (including AI crawler, sitemap, schema, anchor & IndexNow) | Own crawler, PageSpeed Insights, IndexNow     |
-| Real-user Core Web Vitals (up to 40 weeks CrUX history)                              | Chrome UX Report (CrUX)                       |
-| Reports, Context, Agent setup, Settings, Integrations (with Bing pages/links/crawl)  | No paid data needed                           |
+| Kept                                                                                                                                            | Served by                                                               |
+| ----------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------- |
+| Dashboard (overview, Keywords tab, new queries, Search Console and audit cards)                                                                 | Google Search Console, site audit                                       |
+| Rank tracking (positions, history, SERP explorer, SERP features, competitor overlap)                                                            | SerpApi (`SERP_PROVIDER=serpapi`) or OpenSERP                           |
+| Search performance (including GA4 × GSC conversion opportunities)                                                                               | Google Search Console, GA4 (+ Bing Webmaster)                           |
+| Keyword opportunities (`/opportunities`, backlog, intent clusters, CSV export, SERP gap)                                                        | GSC (current + prior 28d), Bing, audit CWV, OpenSERP/SerpApi            |
+| GEO Evidence (`/geo-evidence`, CSV imports, AI Readiness checklist, Grounding × GSC)                                                            | Bing AI CSV, GSC GenAI CSV, Site Audit, GSC                             |
+| Site audit, Crawl Diff & Lighthouse (AI crawler, sitemap, schema, anchor, IndexNow)                                                             | Own crawler, PageSpeed Insights, IndexNow                               |
+| Real-user Core Web Vitals (up to 40 weeks CrUX history)                                                                                         | Chrome UX Report (CrUX)                                                 |
+| Proactive SEO Alerts (GSC click drops, crawl regressions, CWV, HTTPS webhooks)                                                                  | Daily cron (`17 3 * * *`) + Integrations card                           |
+| Reports, Context, Agent setup, Settings, Integrations (with Bing pages/links/crawl)                                                             | No paid data needed                                                     |
+| Free-sources MCP tools (`get_source_health`, `list_keyword_opportunities`, `get_audit_crawl_diff`, `get_geo_evidence`, `get_free_site_signals`) | Native MCP server (paid tools filtered out in `FREE_SOURCES_ONLY=true`) |
 
 ## Bing Webmaster
 
@@ -167,3 +171,10 @@ server: it encrypts the key at rest.
 enabled). A 404 from Google means "not enough real-user traffic" and is shown as
 such. 401/403 is shown as "API not enabled for this key". Network errors and 5xx
 are retried twice with backoff; 429 and other 4xx are never retried.
+
+## Automated daily sync, proactive alerts & MCP tools
+
+- **Daily cron (`17 3 * * *`):** Automatically syncs connected GSC (current 28d + previous 28d for decay/growth analysis), Bing Webmaster (query stats + backlink sample snapshot), and GA4 landing pages for active projects, refreshes Keyword Opportunities + SERP Content Gaps, and evaluates SEO Alert rules.
+- **Proactive SEO Alerts:** Configured under **Settings → Integrations → Cảnh báo SEO chủ động**. Detects 7-day GSC click drops, new Crawl Diff regressions (`4xx`/`5xx`, `noindex`, GSC orphan URLs), and low mobile PageSpeed scores. Optional webhook notifications enforce `https://` and SSRF host/IP validation.
+- **AI-free Summary Report:** Automatically includes Top Keyword Opportunities, Crawl Diff & Orphan URLs, CrUX p75 Core Web Vitals, and strictly separated Bing AI vs. Google GenAI evidence when available.
+- **MCP Server filtering:** When `FREE_SOURCES_ONLY=true`, DataForSEO/paid-only MCP tools are excluded from `tools/list`, while free-only read tools (`get_source_health`, `list_keyword_opportunities`, `get_audit_crawl_diff`, `get_geo_evidence`, `get_free_site_signals`) are exposed alongside GSC, GA4, Site Audit, Rank Tracking, and Reports.

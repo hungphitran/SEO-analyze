@@ -145,6 +145,19 @@ function defaultPeriodDates(): { startDate: string; endDate: string } {
   };
 }
 
+function previousWindowDates(current: { startDate: string; endDate: string }): {
+  startDate: string;
+  endDate: string;
+} {
+  const startMs = Date.parse(current.startDate);
+  const prevEnd = new Date(startMs - 24 * 60 * 60 * 1000);
+  const prevStart = new Date(prevEnd.getTime() - 27 * 24 * 60 * 60 * 1000);
+  return {
+    startDate: prevStart.toISOString().slice(0, 10),
+    endDate: prevEnd.toISOString().slice(0, 10),
+  };
+}
+
 export async function syncOwnedSiteFacts(input: {
   projectId: string;
   organizationId: string;
@@ -152,17 +165,22 @@ export async function syncOwnedSiteFacts(input: {
   startDate?: string;
   endDate?: string;
 }) {
-  const period =
-    input.startDate && input.endDate
-      ? { startDate: input.startDate, endDate: input.endDate }
-      : defaultPeriodDates();
+  const hasExplicitRange = Boolean(input.startDate && input.endDate);
+  const period = hasExplicitRange
+    ? { startDate: input.startDate!, endDate: input.endDate! }
+    : defaultPeriodDates();
+  const prevGscPeriod =
+    !hasExplicitRange && input.source === "gsc"
+      ? previousWindowDates(period)
+      : null;
+
   const runId = crypto.randomUUID();
   await SeoFactsRepository.createSyncRun({
     id: runId,
     projectId: input.projectId,
     organizationId: input.organizationId,
     source: input.source,
-    periodStart: period.startDate,
+    periodStart: prevGscPeriod ? prevGscPeriod.startDate : period.startDate,
     periodEnd: period.endDate,
   });
 
@@ -172,23 +190,31 @@ export async function syncOwnedSiteFacts(input: {
     let coverageInfo = "";
 
     if (input.source === "gsc") {
-      const res = await GscService.getPerformance({
-        projectId: input.projectId,
-        dimensions: ["date", "query", "page"],
-        startDate: period.startDate,
-        endDate: period.endDate,
-        rowLimit: 5000,
-        startRow: 0,
-        type: "web",
-        dataState: "final",
-      });
-      for (const row of res.rows) {
+      const fetchGscWindow = (range: { startDate: string; endDate: string }) =>
+        GscService.getPerformance({
+          projectId: input.projectId,
+          dimensions: ["date", "query", "page"],
+          startDate: range.startDate,
+          endDate: range.endDate,
+          rowLimit: 5000,
+          startRow: 0,
+          type: "web",
+          dataState: "final",
+        });
+
+      const [currRes, prevRes] = await Promise.all([
+        fetchGscWindow(period),
+        prevGscPeriod ? fetchGscWindow(prevGscPeriod) : Promise.resolve(null),
+      ]);
+
+      const allRows = [...currRes.rows, ...(prevRes ? prevRes.rows : [])];
+      for (const row of allRows) {
         const factDate = row.keys?.[0] ?? period.endDate;
         const query = row.keys?.[1] ?? null;
         const pageUrl = row.keys?.[2] ?? null;
         const normalizedUrl = pageUrl ? normalizePageUrl(pageUrl) : null;
         const grainKey = buildFactGrainKey({
-          propertyId: res.siteUrl,
+          propertyId: currRes.siteUrl,
           factDate,
           grainType: "query_page",
           query,
@@ -198,7 +224,7 @@ export async function syncOwnedSiteFacts(input: {
           id: crypto.randomUUID(),
           projectId: input.projectId,
           organizationId: input.organizationId,
-          propertyId: res.siteUrl,
+          propertyId: currRes.siteUrl,
           source: "gsc",
           factDate,
           grainType: "query_page",
@@ -218,8 +244,13 @@ export async function syncOwnedSiteFacts(input: {
           syncRunId: runId,
         });
       }
-      completeness = res.rows.length >= 5000 ? "partial" : "complete";
-      coverageInfo = `GSC ${res.rows.length} rows (${period.startDate}..${period.endDate})`;
+      const isTruncated =
+        currRes.rows.length >= 5000 || (prevRes?.rows.length ?? 0) >= 5000;
+      completeness = isTruncated ? "partial" : "complete";
+      const rangeStart = prevGscPeriod
+        ? prevGscPeriod.startDate
+        : period.startDate;
+      coverageInfo = `GSC ${allRows.length} rows (${rangeStart}..${period.endDate})`;
     } else if (input.source === "bing_webmaster") {
       const conn = await BingWebmasterConnectionRepository.getByProjectId(
         input.projectId,

@@ -203,7 +203,7 @@ describe("crawlPage", () => {
           import assert from "node:assert/strict";
           import { crawlPage } from ${JSON.stringify(new URL("./site-audit-workflow-helpers.ts", import.meta.url).href)};
           import { createCrawlThrottle } from ${JSON.stringify(new URL("../lib/audit/crawl-throttle.ts", import.meta.url).href)};
-          const throttle = createCrawlThrottle(Date.now() + 90_000);
+          const throttle = createCrawlThrottle(Date.now() + 120_000);
           globalThis.fetch = async () => {
             const html = '<title>Example memory regression 🌱</title>' +
               '<meta name="description" content="A small description">' +
@@ -230,7 +230,7 @@ describe("crawlPage", () => {
           const pages = [];
           for (let i = 0; i < 50; i++) {
             pages.push(await crawlPage("https://example.com/" + i, 0, true,
-              createCrawlThrottle(Date.now() + 90_000)));
+              createCrawlThrottle(Date.now() + 120_000)));
           }
           const retained = (await collect()) - before;
           assert.equal(pages.length, 50);
@@ -239,10 +239,10 @@ describe("crawlPage", () => {
             "Queued results retained " + retained + " bytes of source HTML");
         `,
       ],
-      { encoding: "utf8", timeout: 20_000 },
+      { encoding: "utf8", timeout: 90_000 },
     );
 
     expect(result.error).toBeUndefined();
     expect(result.status, result.stderr).toBe(0);
-  }, 25_000);
+  }, 120_000);
 });

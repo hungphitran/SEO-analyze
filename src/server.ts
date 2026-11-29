@@ -278,6 +278,18 @@ export default {
           console.error("[cron] Google data cleanup failed:", err);
         }
       }
+
+      // Daily owned-site analytics sync, opportunity refresh & SEO alert checks.
+      try {
+        const { runScheduledFreeSourcesSync } =
+          await import("@/server/features/free-sources/services/scheduledFreeSourcesSync");
+        const syncResult = await withPgClient(() =>
+          runScheduledFreeSourcesSync(),
+        );
+        console.log("[cron] free-sources daily sync", syncResult);
+      } catch (err) {
+        console.error("[cron] Free-sources daily sync failed:", err);
+      }
       return;
     }
 

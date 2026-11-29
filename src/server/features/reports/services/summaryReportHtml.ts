@@ -1,5 +1,11 @@
 import type { DashboardAuditSummary } from "@/server/features/dashboard/services/DashboardService";
 import { getAuditIssueTitle } from "@/client/features/audit/issueLabels";
+import {
+  crawlDiffSection,
+  cruxSection,
+  geoEvidenceSection,
+  opportunitiesSection,
+} from "@/server/features/reports/services/summaryReportFreeSections";
 import { t } from "@/shared/i18n";
 
 /**
@@ -45,6 +51,32 @@ export type SummaryReportInput = {
     }[];
   } | null;
   audit: DashboardAuditSummary | null;
+  opportunities?: Array<{
+    query: string;
+    rule: string;
+    score: number | null;
+    whySuggested: string;
+  }>;
+  crawlDiff?: {
+    addedCount: number;
+    removedCount: number;
+    statusRegressionsCount: number;
+    noindexChangesCount: number;
+    orphanGscUrlsCount: number;
+    sampleOrphanUrls: string[];
+  } | null;
+  crux?: {
+    lcpMs: number | null;
+    inpMs: number | null;
+    cls: number | null;
+    overallCategory: string | null;
+  } | null;
+  geoEvidence?: {
+    bingCitations: number;
+    bingCitedPages: number;
+    googleGenAiImpressions: number;
+    googleGenAiPages: number;
+  } | null;
 };
 
 type SummaryReport = { title: string; summary: string; html: string };
@@ -294,6 +326,18 @@ export function renderSummaryReport(input: SummaryReportInput): SummaryReport {
           `<p class="muted">${escapeHtml(t("summaryReport.auditMissing"))}</p>`,
         ),
   );
+  if (input.opportunities && input.opportunities.length > 0) {
+    parts.push(opportunitiesSection(input.opportunities));
+  }
+  if (input.crawlDiff) {
+    parts.push(crawlDiffSection(input.crawlDiff));
+  }
+  if (input.crux) {
+    parts.push(cruxSection(input.crux));
+  }
+  if (input.geoEvidence) {
+    parts.push(geoEvidenceSection(input.geoEvidence));
+  }
 
   const html = `<!doctype html><html lang="vi"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${escapeHtml(title)}</title><style>${STYLE}</style></head><body><h1>${escapeHtml(title)}</h1><p class="muted">${escapeHtml(input.projectName)} · ${escapeHtml(t("summaryReport.generated", { time: input.generatedAt.slice(0, 16).replace("T", " ") + " UTC" }))}</p>${parts.join("")}</body></html>`;
 

@@ -1,15 +1,9 @@
 import { sort } from "remeda";
-import {
-  KeywordOpportunityRepository,
-  type KeywordOpportunityInsert,
-  type OpportunityRule,
-} from "@/server/features/free-sources/repositories/KeywordOpportunityRepository";
-import { SeoFactsRepository } from "@/server/features/free-sources/repositories/SeoFactsRepository";
-import { clusterQueriesByRules } from "./KeywordClusteringService";
+import type { OpportunityRule } from "@/server/features/free-sources/repositories/KeywordOpportunityRepository";
 
-const OPPORTUNITY_SCORE_VERSION = "v1.0";
+export const OPPORTUNITY_SCORE_VERSION = "v1.0";
 
-type QueryObservation = {
+export type QueryObservation = {
   query: string;
   targetUrl: string | null;
   clicks: number;
@@ -18,6 +12,9 @@ type QueryObservation = {
   averagePosition: number;
   previousClicks?: number | null;
   previousImpressions?: number | null;
+  cwvBottleneck?: boolean;
+  cwvNote?: string | null;
+  source?: "gsc" | "bing_webmaster";
 };
 
 type DetectedOpportunity = {
@@ -38,6 +35,8 @@ type DetectedOpportunity = {
     baselineCtr: number | null;
     previousImpressions: number | null;
     competingUrls: string[];
+    cwvBottleneck?: boolean;
+    cwvNote?: string | null;
     components: {
       impactImpressions: number | null;
       positionPotential: number | null;
@@ -159,7 +158,6 @@ export function detectKeywordOpportunities(
   const filtered = observations.filter((o) => o.impressions >= minImpressions);
   if (filtered.length === 0) return [];
 
-  // Build site-internal CTR baseline per position bucket (requires >= 3 queries).
   const bucketCtrs = new Map<string, number[]>();
   const urlsByQuery = new Map<string, Set<string>>();
   for (const obs of filtered) {
@@ -256,16 +254,27 @@ export function detectKeywordOpportunities(
         previousImpressions: obs.previousImpressions ?? null,
       });
 
+      const isCwvAffected =
+        Boolean(obs.cwvBottleneck) &&
+        (r.rule === "near_top" || r.rule === "decaying");
+      const finalScore =
+        scored.score !== null && isCwvAffected
+          ? Math.min(100, Math.round((scored.score + 5) * 10) / 10)
+          : scored.score;
+      const whySuggested = isCwvAffected
+        ? `${r.why} [CWV Bottleneck: ${obs.cwvNote ?? "Hiệu năng trang kém"}]`
+        : r.why;
+
       results.push({
         dedupeKey: `${r.rule}|${obs.query}|${obs.targetUrl ?? ""}|${OPPORTUNITY_SCORE_VERSION}`,
         query: obs.query,
         targetUrl: obs.targetUrl,
         rule: r.rule,
-        score: scored.score,
+        score: finalScore,
         scoreVersion: OPPORTUNITY_SCORE_VERSION,
         partialScore: scored.partialScore,
         confidence: r.conf,
-        whySuggested: r.why,
+        whySuggested,
         evidence: {
           clicks: obs.clicks,
           impressions: obs.impressions,
@@ -274,6 +283,9 @@ export function detectKeywordOpportunities(
           baselineCtr,
           previousImpressions: obs.previousImpressions ?? null,
           competingUrls,
+          ...(isCwvAffected
+            ? { cwvBottleneck: true, cwvNote: obs.cwvNote ?? null }
+            : {}),
           components: scored.components,
         },
       });
@@ -281,95 +293,4 @@ export function detectKeywordOpportunities(
   }
 
   return sort(results, (a, b) => (b.score ?? 0) - (a.score ?? 0));
-}
-
-export async function refreshKeywordOpportunitiesFromFacts(input: {
-  projectId: string;
-  organizationId: string;
-  periodLabel?: string;
-}) {
-  const facts = await SeoFactsRepository.listDailyFacts({
-    projectId: input.projectId,
-    source: "gsc",
-    limit: 5000,
-  });
-
-  const byQueryUrl = new Map<
-    string,
-    {
-      query: string;
-      targetUrl: string | null;
-      clicks: number;
-      impressions: number;
-      posWeighted: number;
-    }
-  >();
-
-  for (const row of facts) {
-    if (!row.query) continue;
-    const key = `${row.query}|${row.pageUrl ?? ""}`;
-    const existing = byQueryUrl.get(key) ?? {
-      query: row.query,
-      targetUrl: row.pageUrl ?? null,
-      clicks: 0,
-      impressions: 0,
-      posWeighted: 0,
-    };
-    const clicks = row.clicks ?? 0;
-    const impressions = row.impressions ?? 0;
-    existing.clicks += clicks;
-    existing.impressions += impressions;
-    if (row.averagePosition !== null && impressions > 0) {
-      existing.posWeighted += row.averagePosition * impressions;
-    }
-    byQueryUrl.set(key, existing);
-  }
-
-  const observations: QueryObservation[] = Array.from(byQueryUrl.values())
-    .filter((item) => item.impressions > 0)
-    .map((item) => ({
-      query: item.query,
-      targetUrl: item.targetUrl,
-      clicks: item.clicks,
-      impressions: item.impressions,
-      ctr: item.impressions > 0 ? item.clicks / item.impressions : 0,
-      averagePosition:
-        item.impressions > 0 ? item.posWeighted / item.impressions : 0,
-    }));
-
-  const detected = detectKeywordOpportunities(observations);
-  const inserts: KeywordOpportunityInsert[] = detected
-    .slice(0, 200)
-    .map((d) => ({
-      id: crypto.randomUUID(),
-      projectId: input.projectId,
-      organizationId: input.organizationId,
-      dedupeKey: d.dedupeKey,
-      query: d.query,
-      targetUrl: d.targetUrl,
-      rule: d.rule,
-      score: d.score,
-      scoreVersion: d.scoreVersion,
-      partialScore: d.partialScore,
-      confidence: d.confidence,
-      evidencePeriod: input.periodLabel ?? "last_28_days",
-      evidenceJson: JSON.stringify(d.evidence),
-      whySuggested: d.whySuggested,
-    }));
-
-  await KeywordOpportunityRepository.upsertMany(inserts);
-
-  const clusters = clusterQueriesByRules(
-    observations.map((o) => ({ query: o.query, source: "gsc" })),
-  ).slice(0, 100);
-  await KeywordOpportunityRepository.replaceClusters({
-    projectId: input.projectId,
-    organizationId: input.organizationId,
-    clusters,
-  });
-
-  return {
-    opportunitiesCount: inserts.length,
-    clustersCount: clusters.length,
-  };
 }

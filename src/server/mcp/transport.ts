@@ -22,6 +22,7 @@ import { getPublicOrigin } from "@/server/mcp/public-origin";
 import { createOpenSeoMcpServer } from "@/server/mcp/server";
 import { supportsMcpApps } from "@/server/mcp/ui-capabilities";
 import { AuthRepository } from "@/server/auth/repositories/AuthRepository";
+import { isFreeSourcesOnly } from "@/server/lib/free-sources/mode";
 
 // Mirrors the agents SDK's DEFAULT_CORS_OPTIONS so legacy responses carry the
 // same CORS surface as the modern handler's.
@@ -81,6 +82,7 @@ async function handleLegacyJsonRequest(
   request: Request,
   props: McpProps,
   supportsApps: boolean,
+  freeSourcesOnly: boolean,
 ) {
   if (request.method !== "POST") {
     return withMcpCors(
@@ -103,7 +105,7 @@ async function handleLegacyJsonRequest(
   // before the request completes. JSON mode silently drops server-to-client
   // requests (sampling/elicitation) and would hang the buffered response —
   // no OpenSEO tool issues them.
-  const server = createOpenSeoMcpServer(props, supportsApps);
+  const server = createOpenSeoMcpServer(props, supportsApps, freeSourcesOnly);
   const transport = new WebStandardStreamableHTTPServerTransport({
     sessionIdGenerator: undefined,
     enableJsonResponse: true,
@@ -129,10 +131,11 @@ async function handleLegacyJsonRequest(
 function createRequestHandler(
   props: McpProps,
   supportsApps: boolean,
+  freeSourcesOnly: boolean,
   allowedOriginHostnames?: string[],
 ) {
   const modernHandler = createMcpHandler(
-    () => createOpenSeoMcpServer(props, supportsApps),
+    () => createOpenSeoMcpServer(props, supportsApps, freeSourcesOnly),
     {
       route: MCP_ROUTE,
       allowedOriginHostnames,
@@ -158,7 +161,10 @@ function createRequestHandler(
     }
 
     const rejection = validateLegacyRequest(request, allowedOriginHostnames);
-    return rejection ?? handleLegacyJsonRequest(request, props, supportsApps);
+    return (
+      rejection ??
+      handleLegacyJsonRequest(request, props, supportsApps, freeSourcesOnly)
+    );
   };
 }
 
@@ -218,7 +224,11 @@ export async function handleAuthenticatedOpenSeoMcpRequest(
     // ServerContext.http.req. Display only (report attribution).
     userAgent: request.headers.get("user-agent") ?? undefined,
   });
-  return createRequestHandler(requestProps, await supportsMcpApps(request), [
+  const [apps, freeOnly] = await Promise.all([
+    supportsMcpApps(request),
+    isFreeSourcesOnly(),
+  ]);
+  return createRequestHandler(requestProps, apps, freeOnly, [
     hostedUrl.hostname,
     SURFMIND_CHROME_EXTENSION_HOSTNAME,
   ])(request, env, ctx);
@@ -247,9 +257,9 @@ export async function handleSelfHostedOpenSeoMcpRequest(
     userAgent: request.headers.get("user-agent") ?? undefined,
   });
 
-  return createRequestHandler(props, await supportsMcpApps(request))(
-    request,
-    env,
-    ctx,
-  );
+  const [apps, freeOnly] = await Promise.all([
+    supportsMcpApps(request),
+    isFreeSourcesOnly(),
+  ]);
+  return createRequestHandler(props, apps, freeOnly)(request, env, ctx);
 }

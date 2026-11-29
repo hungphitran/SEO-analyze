@@ -5,6 +5,7 @@ import { createFileRoute } from "@tanstack/react-router";
 import { BingWebmasterCard } from "@/client/features/integrations/BingWebmasterCard";
 import { FreeSourcesCard } from "@/client/features/integrations/FreeSourcesCard";
 import { GoogleConnectionCard } from "@/client/features/integrations/GoogleConnectionCard";
+import { SeoAlertCard } from "@/client/features/integrations/SeoAlertCard";
 import { SourceHealthCard } from "@/client/features/integrations/SourceHealthCard";
 import { CrawlerAccessSettings } from "@/client/features/settings/CrawlerAccessSettings";
 import { IndexNowSettings } from "@/client/features/settings/IndexNowSettings";
@@ -32,6 +33,10 @@ function ProjectIntegrationsRoute() {
     <div className="space-y-8">
       <section id="source-health" className="scroll-mt-6">
         <SourceHealthCard projectId={projectId} />
+      </section>
+
+      <section id="seo-alerts" className="scroll-mt-6">
+        <SeoAlertCard projectId={projectId} />
       </section>
 
       {/* The ids are the targets old #search-console / #google-analytics deep

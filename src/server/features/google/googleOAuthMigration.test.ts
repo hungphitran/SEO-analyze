@@ -105,6 +105,10 @@ it("keeps one refreshable grant per user and Google identity without changing pr
     expect(concurrent.rows[0]?.refresh_token).toBe("new-refresh");
   } finally {
     client.close();
-    rmSync(directory, { recursive: true });
+    try {
+      rmSync(directory, { recursive: true, force: true });
+    } catch {
+      // libsql on Windows may briefly hold WAL file handles after close().
+    }
   }
 });

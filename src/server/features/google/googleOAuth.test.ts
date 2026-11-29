@@ -76,7 +76,11 @@ beforeAll(async () => {
 
 afterAll(() => {
   client.close();
-  rmSync(directory, { recursive: true });
+  try {
+    rmSync(directory, { recursive: true, force: true });
+  } catch {
+    // libsql on Windows may briefly hold WAL file handles after close().
+  }
 });
 
 const userId = "user-1";

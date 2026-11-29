@@ -1,3 +1,4 @@
+/* eslint-disable max-lines -- owned-site free-sources tables including proactive SEO alerts */
 import {
   sqliteTable,
   text,
@@ -353,5 +354,73 @@ export const bingLinkSnapshots = sqliteTable(
       table.fetchedAt,
     ),
     index("bing_link_snapshots_organization_idx").on(table.organizationId),
+  ],
+);
+
+export const seoAlertConfigs = sqliteTable(
+  "seo_alert_configs",
+  {
+    projectId: text("project_id")
+      .primaryKey()
+      .references(() => projects.id, { onDelete: "cascade" }),
+    organizationId: text("organization_id")
+      .notNull()
+      .references(() => organization.id, { onDelete: "cascade" }),
+    enabled: integer("enabled", { mode: "boolean" }).notNull().default(true),
+    webhookUrl: text("webhook_url"),
+    clickDropThresholdPct: integer("click_drop_threshold_pct")
+      .notNull()
+      .default(25),
+    alertOnNewCriticalIssues: integer("alert_on_new_critical_issues", {
+      mode: "boolean",
+    })
+      .notNull()
+      .default(true),
+    alertOnCwvDegradation: integer("alert_on_cwv_degradation", {
+      mode: "boolean",
+    })
+      .notNull()
+      .default(true),
+    updatedAt: text("updated_at")
+      .notNull()
+      .default(sql`(current_timestamp)`),
+  },
+  (table) => [
+    index("seo_alert_configs_organization_idx").on(table.organizationId),
+  ],
+);
+
+export const seoAlertEvents = sqliteTable(
+  "seo_alert_events",
+  {
+    id: text("id").primaryKey(),
+    projectId: text("project_id")
+      .notNull()
+      .references(() => projects.id, { onDelete: "cascade" }),
+    organizationId: text("organization_id")
+      .notNull()
+      .references(() => organization.id, { onDelete: "cascade" }),
+    alertType: text("alert_type").notNull(),
+    severity: text("severity").notNull(),
+    dedupeKey: text("dedupe_key").notNull(),
+    title: text("title").notNull(),
+    message: text("message").notNull(),
+    webhookDeliveredAt: text("webhook_delivered_at"),
+    webhookError: text("webhook_error"),
+    acknowledgedAt: text("acknowledged_at"),
+    createdAt: text("created_at")
+      .notNull()
+      .default(sql`(current_timestamp)`),
+  },
+  (table) => [
+    uniqueIndex("seo_alert_events_project_dedupe_idx").on(
+      table.projectId,
+      table.dedupeKey,
+    ),
+    index("seo_alert_events_project_created_idx").on(
+      table.projectId,
+      table.createdAt,
+    ),
+    index("seo_alert_events_organization_idx").on(table.organizationId),
   ],
 );

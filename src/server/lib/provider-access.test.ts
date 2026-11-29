@@ -8,6 +8,11 @@ vi.mock("cloudflare:workers", () => ({ env: workerEnv }));
 
 import { serveEveryAppRequest } from "./gateway-attribution";
 import {
+  buildSamChatModel,
+  getOpenRouterAccess,
+  requireOpenRouterAccess,
+} from "./openrouter";
+import {
   assertPaidProviderAllowed,
   getBlockedProviderCallsStats,
   getContextFetch,
@@ -165,14 +170,33 @@ describe("free-sources mode", () => {
     }
     expect(caught).toMatchObject({ code: "PAID_SOURCE_DISABLED" });
     expect(JSON.stringify(caught)).not.toContain("super-secret");
+
+    expect(
+      getOpenRouterAccess({
+        FREE_SOURCES_ONLY: "true",
+        OPENROUTER_API_KEY: "super-secret-or-key",
+      }),
+    ).toBeNull();
+    await expect(requireOpenRouterAccess()).rejects.toMatchObject({
+      code: "PAID_SOURCE_DISABLED",
+    });
+    expect(() =>
+      buildSamChatModel(
+        {
+          FREE_SOURCES_ONLY: "true",
+          OPENROUTER_API_KEY: "super-secret-or-key",
+        },
+        "low",
+      ),
+    ).toThrow(/PAID_SOURCE_DISABLED|disabled in FREE_SOURCES_ONLY/);
     expect(blockedFetch).not.toHaveBeenCalled();
 
     const stats = getBlockedProviderCallsStats();
-    expect(stats.blocked_provider_calls_total).toBe(3);
+    expect(stats.blocked_provider_calls_total).toBe(5);
     expect(stats.byProvider).toEqual({
       dataforseo: 1,
       context: 1,
-      openrouter: 1,
+      openrouter: 3,
     });
   });
 });

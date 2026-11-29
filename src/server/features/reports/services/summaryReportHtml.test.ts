@@ -128,4 +128,44 @@ describe("renderSummaryReport", () => {
     const report = renderSummaryReport({ ...base, domain: null });
     expect(report.title).toBe("Báo cáo tóm tắt SEO 2026-11-14");
   });
+
+  it("renders optional opportunities, crawl diff, CrUX, and separated GEO evidence", () => {
+    const report = renderSummaryReport({
+      ...base,
+      opportunities: [
+        {
+          query: "seo <audit>",
+          rule: "near_top",
+          score: 88.5,
+          whySuggested: "Vị trí trung bình 5.2",
+        },
+      ],
+      crawlDiff: {
+        addedCount: 3,
+        removedCount: 1,
+        statusRegressionsCount: 2,
+        noindexChangesCount: 1,
+        orphanGscUrlsCount: 4,
+        sampleOrphanUrls: ["https://example.com/orphan?a=1&b=2"],
+      },
+      crux: {
+        lcpMs: 2100,
+        inpMs: 140,
+        cls: 0.04,
+        overallCategory: "Good",
+      },
+      geoEvidence: {
+        bingCitations: 42,
+        bingCitedPages: 7,
+        googleGenAiImpressions: 950,
+        googleGenAiPages: 12,
+      },
+    });
+
+    expect(report.html).toContain("seo &lt;audit&gt;");
+    expect(report.html).toContain("https://example.com/orphan?a=1&amp;b=2");
+    expect(report.html).toContain("Core Web Vitals người dùng thực");
+    expect(report.html).toContain("Bing AI Performance");
+    expect(report.html).toContain("Google Search Console GenAI");
+  });
 });

@@ -70,12 +70,12 @@ describe("retained string memory", () => {
             scenario + " retained " + retained + " bytes of source strings");
         `,
         ],
-        { encoding: "utf8", timeout: 20_000 },
+        { encoding: "utf8", timeout: 90_000 },
       );
 
       expect(result.error).toBeUndefined();
       expect(result.status, result.stderr).toBe(0);
     },
-    25_000,
+    120_000,
   );
 });

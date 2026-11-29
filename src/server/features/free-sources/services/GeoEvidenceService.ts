@@ -2,6 +2,11 @@ import { and, desc, eq } from "drizzle-orm";
 import Papa from "papaparse";
 import { db } from "@/db";
 import { geoDailyFacts, geoImportBatches } from "@/db/schema";
+import { SeoFactsRepository } from "@/server/features/free-sources/repositories/SeoFactsRepository";
+import {
+  buildGroundingQueryCrossCheck,
+  computeAiReadinessFromLatestAudit,
+} from "@/server/features/free-sources/services/geoReadinessAndCrossCheck";
 
 const MAX_GEO_CSV_BYTES = 5 * 1024 * 1024;
 const MAX_GEO_CSV_ROWS = 50_000;
@@ -352,7 +357,7 @@ export async function rollbackGeoImportBatch(input: {
 }
 
 export async function getGeoEvidenceSummary(projectId: string) {
-  const [batches, facts] = await Promise.all([
+  const [batches, facts, gscFacts, aiReadiness] = await Promise.all([
     db
       .select()
       .from(geoImportBatches)
@@ -365,10 +370,20 @@ export async function getGeoEvidenceSummary(projectId: string) {
       .where(eq(geoDailyFacts.projectId, projectId))
       .orderBy(desc(geoDailyFacts.factDate))
       .limit(5000),
+    SeoFactsRepository.listDailyFacts({
+      projectId,
+      source: "gsc",
+      limit: 5000,
+    }),
+    computeAiReadinessFromLatestAudit(projectId),
   ]);
 
   const bingFacts = facts.filter((f) => f.source === "bing_ai_csv");
   const googleFacts = facts.filter((f) => f.source === "google_genai_csv");
+  const groundingCrossCheck = buildGroundingQueryCrossCheck(
+    bingFacts,
+    gscFacts,
+  );
 
   return {
     projectId,
@@ -394,6 +409,8 @@ export async function getGeoEvidenceSummary(projectId: string) {
         googleFacts.length > 0 ? ("sampled" as const) : ("unknown" as const),
       rows: googleFacts.slice(0, 100),
     },
+    aiReadiness,
+    groundingCrossCheck,
     batches,
   };
 }

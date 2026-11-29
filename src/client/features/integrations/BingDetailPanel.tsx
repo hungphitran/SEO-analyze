@@ -1,34 +1,177 @@
 import { useQuery } from "@tanstack/react-query";
+import { Download, RefreshCw, Search, X } from "lucide-react";
 import { useState } from "react";
 import { QueryError } from "@/client/components/QueryState";
-import { ExternalUrlCell } from "@/client/components/table/url";
+import { Badge } from "@/client/components/ui/badge";
 import { Button } from "@/client/components/ui/button";
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from "@/client/components/ui/table";
+import { Input } from "@/client/components/ui/input";
 import {
   Tabs,
   TabsContent,
   TabsList,
   TabsTrigger,
 } from "@/client/components/ui/tabs";
+import {
+  BingDetailsSkeleton,
+  BingKpiStrip,
+  BingLinkHistorySection,
+  exportBingTabCsv,
+  hasExportableBingRows,
+  type BingConnectedDetails,
+  type BingDetailTab,
+} from "@/client/features/integrations/BingDetailSummary";
+import {
+  BingCrawlIssuesTable,
+  BingLinksTable,
+  BingSearchStatsSection,
+} from "@/client/features/integrations/BingDetailTables";
 import { localizeFreeSourceMessage } from "@/client/features/integrations/freeSourceMessages";
 import { getBingSiteDetailsFn } from "@/serverFunctions/free-sources";
 import { getBingLinkHistoryFn } from "@/serverFunctions/free-sources-analytics";
-import { formatUiNumber, t } from "@/shared/i18n";
+import { t } from "@/shared/i18n";
+
+function isDetailTab(value: string): value is BingDetailTab {
+  return (
+    value === "queries" ||
+    value === "pages" ||
+    value === "links" ||
+    value === "crawlIssues" ||
+    value === "linkHistory"
+  );
+}
+
+function CountBadge({
+  count,
+  variant = "secondary",
+}: {
+  count: number | null;
+  variant?: "secondary" | "warning";
+}) {
+  if (count == null) return null;
+  return (
+    <Badge variant={variant} size="sm" className="tabular-nums">
+      {count}
+    </Badge>
+  );
+}
+
+function BingDetailsTabs(props: {
+  data: BingConnectedDetails;
+  activeTab: BingDetailTab;
+  onTabChange: (tab: BingDetailTab) => void;
+  searchFilter: string;
+  onSearchChange: (value: string) => void;
+  linkHistory: ReturnType<
+    typeof useQuery<Awaited<ReturnType<typeof getBingLinkHistoryFn>>>
+  >;
+}) {
+  const { data, activeTab, searchFilter } = props;
+  const queryCount =
+    data.queries?.status === "ok" ? data.queries.data.queryCount : null;
+  const pageCount =
+    data.pages?.status === "ok" ? data.pages.data.pageCount : null;
+  const linkCount =
+    data.links?.status === "ok" ? data.links.data.links.length : null;
+  const issueCount =
+    data.crawlIssues?.status === "ok" ? data.crawlIssues.data.issueCount : null;
+
+  return (
+    <Tabs
+      value={activeTab}
+      onValueChange={(value: unknown) => {
+        if (typeof value === "string" && isDetailTab(value)) {
+          props.onTabChange(value);
+        }
+      }}
+    >
+      <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+        <TabsList className="flex-wrap">
+          <TabsTrigger value="queries" className="gap-1.5">
+            Truy vấn <CountBadge count={queryCount} />
+          </TabsTrigger>
+          <TabsTrigger value="pages" className="gap-1.5">
+            {t("bing.tabPages")} <CountBadge count={pageCount} />
+          </TabsTrigger>
+          <TabsTrigger value="links" className="gap-1.5">
+            {t("bing.tabLinks")} <CountBadge count={linkCount} />
+          </TabsTrigger>
+          <TabsTrigger value="crawlIssues" className="gap-1.5">
+            {t("bing.tabCrawlIssues")}{" "}
+            <CountBadge
+              count={issueCount}
+              variant={issueCount && issueCount > 0 ? "warning" : "secondary"}
+            />
+          </TabsTrigger>
+          <TabsTrigger value="linkHistory">Lịch sử mẫu</TabsTrigger>
+        </TabsList>
+
+        {activeTab !== "linkHistory" ? (
+          <div className="relative w-full sm:w-56">
+            <Search className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted-foreground" />
+            <Input
+              value={searchFilter}
+              onChange={(event) => props.onSearchChange(event.target.value)}
+              placeholder="Lọc nhanh URL / truy vấn..."
+              className="h-8 pr-7 pl-8 text-xs"
+            />
+            {searchFilter ? (
+              <button
+                type="button"
+                onClick={() => props.onSearchChange("")}
+                aria-label="Xóa bộ lọc"
+                className="absolute top-1/2 right-2 -translate-y-1/2 text-muted-foreground hover:text-foreground"
+              >
+                <X className="size-3.5" />
+              </button>
+            ) : null}
+          </div>
+        ) : null}
+      </div>
+
+      <TabsContent value="queries" className="pt-2">
+        <BingSearchStatsSection
+          kind="queries"
+          data={data}
+          filter={searchFilter}
+        />
+      </TabsContent>
+      <TabsContent value="pages" className="pt-2">
+        <BingSearchStatsSection
+          kind="pages"
+          data={data}
+          filter={searchFilter}
+        />
+      </TabsContent>
+      <TabsContent value="links" className="pt-2">
+        <BingLinksTable section={data.links} filter={searchFilter} />
+      </TabsContent>
+      <TabsContent value="crawlIssues" className="pt-2">
+        <BingCrawlIssuesTable
+          section={data.crawlIssues}
+          filter={searchFilter}
+        />
+      </TabsContent>
+      <TabsContent value="linkHistory" className="pt-2">
+        <BingLinkHistorySection
+          data={props.linkHistory.data}
+          isPending={props.linkHistory.isPending}
+          isError={props.linkHistory.isError}
+        />
+      </TabsContent>
+    </Tabs>
+  );
+}
 
 /**
- * Extended Bing Webmaster details (Top Pages, Inbound Links, Crawl Issues).
- * Loaded on demand via button click so opening Integrations never triggers
- * unnecessary Bing API calls against shared-IP rate limits.
+ * Extended Bing Webmaster details (Top Queries, Top Pages, Inbound Links,
+ * Crawl Issues & Link Sample History). Loaded on demand via button click so
+ * opening Integrations never triggers unnecessary Bing API calls against
+ * shared-IP rate limits.
  */
 export function BingDetailPanel({ projectId }: { projectId: string }) {
   const [loaded, setLoaded] = useState(false);
+  const [activeTab, setActiveTab] = useState<BingDetailTab>("queries");
+  const [searchFilter, setSearchFilter] = useState("");
 
   const query = useQuery({
     queryKey: ["bing-site-details", projectId],
@@ -44,30 +187,67 @@ export function BingDetailPanel({ projectId }: { projectId: string }) {
   });
 
   const data = query.data;
+  const connectedData = data?.connected && !data.error ? data : null;
+  const canExportCsv = hasExportableBingRows(connectedData, activeTab);
 
   return (
     <div className="space-y-3 border-t border-border pt-3">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <p className="text-sm font-medium">{t("bing.detailsTitle")}</p>
-        <Button
-          size="sm"
-          variant="outline"
-          disabled={query.isFetching}
-          onClick={() => {
-            if (!loaded) setLoaded(true);
-            else void query.refetch();
-          }}
-        >
-          {query.isFetching
-            ? t("common.loading")
-            : loaded
-              ? t("bing.detailsRefresh")
-              : t("bing.detailsLoad")}
-        </Button>
+        <div className="flex flex-wrap items-center gap-2">
+          <p className="text-sm font-medium">{t("bing.detailsTitle")}</p>
+          {loaded && query.dataUpdatedAt > 0 ? (
+            <Badge variant="outline" size="sm" className="tabular-nums">
+              Cập nhật{" "}
+              {new Date(query.dataUpdatedAt).toLocaleTimeString([], {
+                hour: "2-digit",
+                minute: "2-digit",
+                second: "2-digit",
+              })}
+            </Badge>
+          ) : null}
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          {canExportCsv && connectedData ? (
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              onClick={() => exportBingTabCsv(connectedData, activeTab)}
+            >
+              <Download className="size-3.5" />
+              Xuất CSV
+            </Button>
+          ) : null}
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            disabled={query.isFetching}
+            onClick={() => {
+              if (!loaded) setLoaded(true);
+              else void query.refetch();
+            }}
+          >
+            <RefreshCw
+              className={`size-3.5 ${query.isFetching ? "animate-spin" : ""}`}
+            />
+            {query.isFetching
+              ? t("common.loading")
+              : loaded
+                ? t("bing.detailsRefresh")
+                : t("bing.detailsLoad")}
+          </Button>
+        </div>
       </div>
 
-      {!loaded ? null : query.isPending ? (
-        <p className="text-muted-foreground text-sm">{t("common.loading")}</p>
+      {!loaded ? (
+        <p className="text-xs text-muted-foreground">
+          Nhấn &ldquo;{t("bing.detailsLoad")}&rdquo; để xem truy vấn tìm kiếm
+          (28d), trang hàng đầu, liên kết đến và lỗi crawl theo yêu cầu.
+        </p>
+      ) : query.isPending ? (
+        <BingDetailsSkeleton />
       ) : query.isError ? (
         <QueryError
           error={query.error}
@@ -77,230 +257,21 @@ export function BingDetailPanel({ projectId }: { projectId: string }) {
           variant="inline"
         />
       ) : !data || !data.connected ? null : data.error ? (
-        <p className="text-destructive text-sm">
+        <p className="text-sm text-destructive">
           {localizeFreeSourceMessage(data.error)}
         </p>
       ) : (
-        <Tabs defaultValue="pages">
-          <TabsList>
-            <TabsTrigger value="pages">{t("bing.tabPages")}</TabsTrigger>
-            <TabsTrigger value="links">{t("bing.tabLinks")}</TabsTrigger>
-            <TabsTrigger value="crawlIssues">
-              {t("bing.tabCrawlIssues")}
-            </TabsTrigger>
-            <TabsTrigger value="linkHistory">Lịch sử mẫu</TabsTrigger>
-          </TabsList>
-
-          <TabsContent value="pages">
-            {!data.pages ? null : data.pages.status === "error" ? (
-              <p className="text-muted-foreground py-2 text-sm">
-                {localizeFreeSourceMessage(data.pages.message)}
-              </p>
-            ) : data.pages.data.pages.length === 0 ? (
-              <p className="text-muted-foreground py-2 text-sm">
-                {t("bing.pagesEmpty")}
-              </p>
-            ) : (
-              <div className="overflow-x-auto">
-                <Table>
-                  <TableHeader>
-                    <TableRow>
-                      <TableHead>{t("gscInsights.colPage")}</TableHead>
-                      <TableHead className="text-right">
-                        {t("gscInsights.colClicks")}
-                      </TableHead>
-                      <TableHead className="text-right">
-                        {t("gscInsights.colImpressions")}
-                      </TableHead>
-                      <TableHead className="text-right">
-                        {t("gscInsights.colPosition")}
-                      </TableHead>
-                    </TableRow>
-                  </TableHeader>
-                  <TableBody>
-                    {data.pages.data.pages.map((row) => (
-                      <TableRow key={row.url}>
-                        <TableCell className="max-w-xs">
-                          <ExternalUrlCell value={row.url} label={row.url} />
-                        </TableCell>
-                        <TableCell className="text-right tabular-nums">
-                          {formatUiNumber(row.clicks)}
-                        </TableCell>
-                        <TableCell className="text-right tabular-nums">
-                          {formatUiNumber(row.impressions)}
-                        </TableCell>
-                        <TableCell className="text-right tabular-nums">
-                          {row.avgImpressionPosition == null
-                            ? "—"
-                            : row.avgImpressionPosition.toFixed(1)}
-                        </TableCell>
-                      </TableRow>
-                    ))}
-                  </TableBody>
-                </Table>
-              </div>
-            )}
-          </TabsContent>
-
-          <TabsContent value="links">
-            {!data.links ? null : data.links.status === "error" ? (
-              <p className="text-muted-foreground py-2 text-sm">
-                {localizeFreeSourceMessage(data.links.message)}
-              </p>
-            ) : data.links.data.links.length === 0 ? (
-              <p className="text-muted-foreground py-2 text-sm">
-                {t("bing.linksEmpty")}
-              </p>
-            ) : (
-              <div className="space-y-2">
-                <p className="text-muted-foreground text-xs">
-                  {t("bing.linksTotal", {
-                    total: formatUiNumber(data.links.data.totalLinks),
-                  })}
-                </p>
-                <div className="overflow-x-auto">
-                  <Table>
-                    <TableHeader>
-                      <TableRow>
-                        <TableHead>{t("bing.colTargetUrl")}</TableHead>
-                        <TableHead className="text-right">
-                          {t("bing.colInboundLinks")}
-                        </TableHead>
-                      </TableRow>
-                    </TableHeader>
-                    <TableBody>
-                      {data.links.data.links.map((row) => (
-                        <TableRow key={row.url}>
-                          <TableCell className="max-w-sm">
-                            <ExternalUrlCell value={row.url} label={row.url} />
-                          </TableCell>
-                          <TableCell className="text-right tabular-nums">
-                            {formatUiNumber(row.count)}
-                          </TableCell>
-                        </TableRow>
-                      ))}
-                    </TableBody>
-                  </Table>
-                </div>
-              </div>
-            )}
-          </TabsContent>
-
-          <TabsContent value="crawlIssues">
-            {!data.crawlIssues ? null : data.crawlIssues.status === "error" ? (
-              <p className="text-muted-foreground py-2 text-sm">
-                {localizeFreeSourceMessage(data.crawlIssues.message)}
-              </p>
-            ) : data.crawlIssues.data.items.length === 0 ? (
-              <p className="text-muted-foreground py-2 text-sm">
-                {t("bing.crawlIssuesEmpty")}
-              </p>
-            ) : (
-              <div className="overflow-x-auto">
-                <Table>
-                  <TableHeader>
-                    <TableRow>
-                      <TableHead>URL</TableHead>
-                      <TableHead className="text-right">HTTP</TableHead>
-                      <TableHead>{t("common.issues")}</TableHead>
-                      <TableHead className="text-right">
-                        {t("bing.colInLinks")}
-                      </TableHead>
-                    </TableRow>
-                  </TableHeader>
-                  <TableBody>
-                    {data.crawlIssues.data.items.map((row) => (
-                      <TableRow key={`${row.url}-${row.issues}`}>
-                        <TableCell className="max-w-xs">
-                          <ExternalUrlCell value={row.url} label={row.url} />
-                        </TableCell>
-                        <TableCell className="text-right tabular-nums">
-                          {row.httpCode ?? "—"}
-                        </TableCell>
-                        <TableCell>{row.issues}</TableCell>
-                        <TableCell className="text-right tabular-nums">
-                          {formatUiNumber(row.inLinks)}
-                        </TableCell>
-                      </TableRow>
-                    ))}
-                  </TableBody>
-                </Table>
-              </div>
-            )}
-          </TabsContent>
-
-          <TabsContent value="linkHistory">
-            {linkHistoryQuery.isPending ? (
-              <p className="text-muted-foreground py-2 text-sm">
-                {t("common.loading")}
-              </p>
-            ) : linkHistoryQuery.isError ? (
-              <p className="text-destructive py-2 text-sm">
-                Không thể tải lịch sử mẫu liên kết Bing.
-              </p>
-            ) : !linkHistoryQuery.data ? null : linkHistoryQuery.data
-                .latestBatchKey === null ? (
-              <p className="text-muted-foreground py-2 text-sm">
-                Chưa có bản ghi mẫu liên kết Bing nào được lưu.
-              </p>
-            ) : (
-              <div className="space-y-3 py-2 text-xs">
-                <p className="text-muted-foreground">
-                  {linkHistoryQuery.data.scopeNote}
-                </p>
-                {linkHistoryQuery.data.previousBatchKey === null ? (
-                  <p className="text-muted-foreground">
-                    Đây là mẫu liên kết đầu tiên được ghi nhận. Hãy làm mới lại
-                    sau để so sánh liên kết mới hoặc bị mất giữa các lần lấy
-                    mẫu.
-                  </p>
-                ) : null}
-                <div className="flex flex-wrap gap-3">
-                  <span>
-                    Mới phát hiện:{" "}
-                    <strong>{linkHistoryQuery.data.discovered.length}</strong>
-                  </span>
-                  <span>•</span>
-                  <span>
-                    Không còn trong mẫu:{" "}
-                    <strong>{linkHistoryQuery.data.lost.length}</strong>
-                  </span>
-                  <span>•</span>
-                  <span>
-                    Giữ nguyên:{" "}
-                    <strong>{linkHistoryQuery.data.unchangedCount}</strong>
-                  </span>
-                </div>
-                {linkHistoryQuery.data.discovered.length > 0 && (
-                  <div className="space-y-1">
-                    <p className="font-medium">Liên kết mới trong mẫu:</p>
-                    {linkHistoryQuery.data.discovered.slice(0, 20).map((r) => (
-                      <div
-                        key={`${r.referringDomain}-${r.targetUrl}-${r.anchorText ?? ""}`}
-                      >
-                        {r.targetUrl} ({r.linkCount} inbound)
-                      </div>
-                    ))}
-                  </div>
-                )}
-                {linkHistoryQuery.data.lost.length > 0 && (
-                  <div className="space-y-1 text-muted-foreground">
-                    <p className="font-medium text-foreground">
-                      Liên kết không còn trong mẫu mới:
-                    </p>
-                    {linkHistoryQuery.data.lost.slice(0, 20).map((r) => (
-                      <div
-                        key={`${r.referringDomain}-${r.targetUrl}-${r.anchorText ?? ""}`}
-                      >
-                        {r.targetUrl} ({r.linkCount} inbound)
-                      </div>
-                    ))}
-                  </div>
-                )}
-              </div>
-            )}
-          </TabsContent>
-        </Tabs>
+        <div className="space-y-4 animate-in fade-in-0 slide-in-from-bottom-1 duration-200">
+          <BingKpiStrip data={data} />
+          <BingDetailsTabs
+            data={data}
+            activeTab={activeTab}
+            onTabChange={setActiveTab}
+            searchFilter={searchFilter}
+            onSearchChange={setSearchFilter}
+            linkHistory={linkHistoryQuery}
+          />
+        </div>
       )}
     </div>
   );

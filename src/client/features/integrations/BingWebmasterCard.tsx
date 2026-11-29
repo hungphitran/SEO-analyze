@@ -1,12 +1,29 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { Check, Copy, RefreshCw, Unplug } from "lucide-react";
 import { useState } from "react";
 import { toast } from "sonner";
 import { CardShell } from "@/client/components/CardShell";
 import { QueryError } from "@/client/components/QueryState";
 import { SafeExternalLink } from "@/client/components/SafeExternalLink";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+  AlertDialogTrigger,
+} from "@/client/components/ui/alert-dialog";
+import { Badge } from "@/client/components/ui/badge";
 import { Button } from "@/client/components/ui/button";
-import { Input } from "@/client/components/ui/input";
+import { Skeleton } from "@/client/components/ui/skeleton";
 import { BingDetailPanel } from "@/client/features/integrations/BingDetailPanel";
+import {
+  BING_WEBMASTER_URL,
+  BingWebmasterOnboarding,
+} from "@/client/features/integrations/BingWebmasterOnboarding";
 import { localizeFreeSourceMessage } from "@/client/features/integrations/freeSourceMessages";
 import {
   getErrorCode,
@@ -16,14 +33,162 @@ import {
   disconnectBingWebmasterFn,
   getFreeSourcesStatusFn,
   listBingWebmasterSitesFn,
+  refreshOwnedSiteSourcesFn,
   saveBingWebmasterConnectionFn,
 } from "@/serverFunctions/free-sources";
 import type { FreeSourcesStatus } from "@/shared/free-sources-mode";
 import { t } from "@/shared/i18n";
 
-const BING_WEBMASTER_URL = "https://www.bing.com/webmasters";
-const BING_DOCS_URL =
-  "https://learn.microsoft.com/en-us/bingwebmaster/getting-access";
+function BingBrandIcon() {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      className="size-4 text-teal-600 dark:text-teal-400"
+      fill="none"
+      aria-hidden="true"
+    >
+      <path
+        d="M5 3.5v14.2l4.2 2.4 9.8-5.6V10l-7.2-2.6L9.4 6V3.5L5 3.5Z"
+        stroke="currentColor"
+        strokeWidth="1.8"
+        strokeLinejoin="round"
+      />
+      <path
+        d="M9.4 13.8 18.6 10"
+        stroke="currentColor"
+        strokeWidth="1.6"
+        strokeLinecap="round"
+      />
+    </svg>
+  );
+}
+
+function BingCardSkeleton() {
+  return (
+    <div className="space-y-4">
+      <Skeleton className="h-4 w-3/4" />
+      <Skeleton className="h-20 w-full rounded-xl" />
+      <div className="flex gap-2">
+        <Skeleton className="h-8 w-32" />
+        <Skeleton className="h-8 w-28" />
+      </div>
+    </div>
+  );
+}
+
+function BingConnectedBanner(props: {
+  siteUrl: string;
+  snapshotMessage: string | null;
+  isSyncing: boolean;
+  isDisconnecting: boolean;
+  onSync: () => void;
+  onDisconnect: () => void;
+}) {
+  const [copiedUrl, setCopiedUrl] = useState(false);
+
+  const handleCopySiteUrl = async () => {
+    try {
+      await navigator.clipboard.writeText(props.siteUrl);
+      setCopiedUrl(true);
+      setTimeout(() => setCopiedUrl(false), 1800);
+    } catch {
+      toast.error("Không thể sao chép URL.");
+    }
+  };
+
+  return (
+    <div className="flex flex-col gap-3 rounded-xl border border-border/80 bg-muted/30 p-3.5 transition-colors hover:bg-muted/45 sm:flex-row sm:items-start sm:justify-between">
+      <div className="min-w-0 space-y-1.5">
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="font-mono text-xs font-medium text-foreground sm:text-sm">
+            {props.siteUrl}
+          </span>
+          {props.siteUrl ? (
+            <Button
+              type="button"
+              size="xs"
+              variant="ghost"
+              className="h-6 px-1.5 text-muted-foreground hover:text-foreground"
+              onClick={() => void handleCopySiteUrl()}
+              aria-label="Sao chép URL Bing site"
+            >
+              {copiedUrl ? (
+                <Check className="size-3.5 scale-110 text-emerald-500 transition-transform duration-150" />
+              ) : (
+                <Copy className="size-3.5" />
+              )}
+              <span className="text-[11px]">
+                {copiedUrl ? "Đã chép" : "Chép URL"}
+              </span>
+            </Button>
+          ) : null}
+          <SafeExternalLink
+            url={BING_WEBMASTER_URL}
+            label="Mở Bing Webmaster"
+            className="text-xs text-primary underline-offset-2 hover:underline"
+          />
+        </div>
+        {props.snapshotMessage ? (
+          <p className="text-xs text-muted-foreground">
+            {localizeFreeSourceMessage(props.snapshotMessage)}
+          </p>
+        ) : null}
+        <p className="text-xs text-muted-foreground">{t("bing.refreshHint")}</p>
+      </div>
+
+      <div className="flex shrink-0 flex-wrap items-center gap-2">
+        <Button
+          type="button"
+          size="sm"
+          variant="outline"
+          onClick={props.onSync}
+          disabled={props.isSyncing}
+        >
+          <RefreshCw
+            className={`size-3.5 ${props.isSyncing ? "animate-spin" : ""}`}
+          />
+          {props.isSyncing ? "Đang đồng bộ..." : "Đồng bộ Bing"}
+        </Button>
+
+        <AlertDialog>
+          <AlertDialogTrigger
+            render={
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                className="text-destructive hover:bg-destructive/10 hover:text-destructive"
+                disabled={props.isDisconnecting}
+              />
+            }
+          >
+            <Unplug className="size-3.5" />
+            {t("freeSources.disconnectBing")}
+          </AlertDialogTrigger>
+          <AlertDialogContent>
+            <AlertDialogHeader>
+              <AlertDialogTitle>Ngắt kết nối Bing Webmaster?</AlertDialogTitle>
+              <AlertDialogDescription>
+                API key được mã hóa của dự án sẽ bị xóa khỏi hệ thống. Dữ liệu
+                lịch sử đã đồng bộ vẫn được giữ lại.
+              </AlertDialogDescription>
+            </AlertDialogHeader>
+            <AlertDialogFooter>
+              <AlertDialogCancel>Hủy</AlertDialogCancel>
+              <AlertDialogAction
+                variant="destructive"
+                disabled={props.isDisconnecting}
+                onClick={props.onDisconnect}
+              >
+                {props.isDisconnecting ? "Đang ngắt..." : "Xác nhận ngắt"}
+              </AlertDialogAction>
+            </AlertDialogFooter>
+          </AlertDialogContent>
+        </AlertDialog>
+      </div>
+    </div>
+  );
+}
 
 /**
  * Bing Webmaster connection. The API key is entered here per project (stored
@@ -37,6 +202,7 @@ export function BingWebmasterCard({ projectId }: { projectId: string }) {
     queryFn: async (): Promise<FreeSourcesStatus> =>
       getFreeSourcesStatusFn({ data: { projectId } }),
   });
+
   const [apiKey, setApiKey] = useState("");
   const [sites, setSites] = useState<{ url: string }[] | null>(null);
   const [selectedSite, setSelectedSite] = useState("");
@@ -44,7 +210,15 @@ export function BingWebmasterCard({ projectId }: { projectId: string }) {
   // Bing limits the server's shared egress IP (ThrottleIP): verification is
   // blocked, so offer saving without the check.
   const [ipBlocked, setIpBlocked] = useState(false);
-  const invalidate = () => queryClient.invalidateQueries({ queryKey });
+
+  const invalidateAll = () =>
+    Promise.all([
+      queryClient.invalidateQueries({ queryKey }),
+      queryClient.invalidateQueries({ queryKey: ["source-health", projectId] }),
+      queryClient.invalidateQueries({
+        queryKey: ["bing-site-details", projectId],
+      }),
+    ]);
 
   const listSites = useMutation({
     mutationFn: () =>
@@ -72,7 +246,7 @@ export function BingWebmasterCard({ projectId }: { projectId: string }) {
       toast.success(
         t("freeSources.bingConnectedToast", { url: result.siteUrl }),
       );
-      void invalidate();
+      void invalidateAll();
     },
     onError: (error: Error) => toast.error(getStandardErrorMessage(error)),
   });
@@ -102,7 +276,7 @@ export function BingWebmasterCard({ projectId }: { projectId: string }) {
           { url: result.siteUrl },
         ),
       );
-      void invalidate();
+      void invalidateAll();
     },
     onError: (error: Error) => {
       setIpBlocked(getErrorCode(error) === "BING_IP_THROTTLED");
@@ -110,11 +284,20 @@ export function BingWebmasterCard({ projectId }: { projectId: string }) {
     },
   });
 
+  const syncBing = useMutation({
+    mutationFn: () => refreshOwnedSiteSourcesFn({ data: { projectId } }),
+    onSuccess: () => {
+      toast.success("Đã đồng bộ dữ liệu Bing Webmaster.");
+      void invalidateAll();
+    },
+    onError: (error: Error) => toast.error(getStandardErrorMessage(error)),
+  });
+
   const disconnectBing = useMutation({
     mutationFn: () => disconnectBingWebmasterFn({ data: { projectId } }),
     onSuccess: () => {
       toast.success(t("freeSources.bingDisconnectedToast"));
-      void invalidate();
+      void invalidateAll();
     },
     onError: (error: Error) => toast.error(getStandardErrorMessage(error)),
   });
@@ -122,186 +305,71 @@ export function BingWebmasterCard({ projectId }: { projectId: string }) {
   const status = statusQuery.data;
   const bingSnapshot = status?.snapshots.find((row) => row.source === "bing");
 
+  const statusBadge = !status ? null : status.bing.connected ? (
+    <Badge variant="success" className="gap-1.5">
+      <span className="relative flex size-2" aria-hidden="true">
+        <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-emerald-400 opacity-75" />
+        <span className="relative inline-flex size-2 rounded-full bg-emerald-500" />
+      </span>
+      Đã kết nối
+    </Badge>
+  ) : (
+    <Badge variant="outline">Chưa kết nối</Badge>
+  );
+
   return (
-    <CardShell title={t("bing.cardTitle")}>
+    <CardShell
+      title={t("bing.cardTitle")}
+      icon={<BingBrandIcon />}
+      action={statusBadge}
+    >
       {statusQuery.isError ? (
         <QueryError
           error={statusQuery.error}
           fallback={t("freeSources.couldNotLoad")}
-          onRetry={() => {
-            void statusQuery.refetch();
-          }}
+          onRetry={() => void statusQuery.refetch()}
           isRetrying={statusQuery.isFetching}
           variant="inline"
         />
       ) : !status ? (
-        <p className="text-muted-foreground text-sm">{t("common.loading")}</p>
+        <BingCardSkeleton />
       ) : (
         <div className="space-y-4 text-sm">
-          <p>{t("bing.intro")}</p>
+          <p className="text-muted-foreground">{t("bing.intro")}</p>
 
           {status.bing.connected ? (
-            <div className="space-y-3">
-              <p>
-                {t("freeSources.bingConnected", {
-                  url: status.bing.siteUrl ?? "",
-                })}
-              </p>
-              {bingSnapshot ? (
-                <p className="text-muted-foreground">
-                  {localizeFreeSourceMessage(bingSnapshot.message)}
-                </p>
-              ) : null}
-              <p className="text-muted-foreground">{t("bing.refreshHint")}</p>
-              <Button
-                variant="outline"
-                onClick={() => disconnectBing.mutate()}
-                disabled={disconnectBing.isPending}
-              >
-                {t("freeSources.disconnectBing")}
-              </Button>
+            <div className="space-y-4 animate-in fade-in-0 slide-in-from-bottom-1 duration-200">
+              <BingConnectedBanner
+                siteUrl={status.bing.siteUrl ?? ""}
+                snapshotMessage={bingSnapshot?.message ?? null}
+                isSyncing={syncBing.isPending}
+                isDisconnecting={disconnectBing.isPending}
+                onSync={() => syncBing.mutate()}
+                onDisconnect={() => disconnectBing.mutate()}
+              />
               <BingDetailPanel projectId={projectId} />
             </div>
           ) : (
-            <div className="space-y-4">
-              <div className="space-y-2">
-                <h3 className="font-medium">{t("bing.howToTitle")}</h3>
-                <ol className="list-decimal space-y-1 pl-5">
-                  <li>
-                    {t("bing.step1")}{" "}
-                    <SafeExternalLink
-                      url={BING_WEBMASTER_URL}
-                      label="Bing Webmaster Tools"
-                      className="inline-flex items-center gap-1 underline underline-offset-2"
-                    />
-                  </li>
-                  <li>{t("bing.step2")}</li>
-                  <li>{t("bing.step3")}</li>
-                  <li>{t("bing.step4")}</li>
-                  <li>{t("bing.step5")}</li>
-                </ol>
-                <p className="text-muted-foreground">
-                  {t("bing.keyIsPerUser")}{" "}
-                  <SafeExternalLink
-                    url={BING_DOCS_URL}
-                    label={t("freeSources.microsoftDocs")}
-                    className="inline-flex items-center gap-1 underline underline-offset-2"
-                  />
-                </p>
-              </div>
-
-              {!status.bing.canStoreKey ? (
-                <p role="alert" className="text-destructive">
-                  {t("bing.cannotStoreKey")}
-                </p>
-              ) : null}
-
-              <div className="space-y-1.5">
-                <label htmlFor="bing-api-key" className="font-medium">
-                  {t("freeSources.bingApiKey")}
-                </label>
-                <Input
-                  id="bing-api-key"
-                  type="password"
-                  autoComplete="off"
-                  value={apiKey}
-                  onChange={(event) => {
-                    setApiKey(event.target.value);
-                    setSites(null);
-                  }}
-                  placeholder={t("freeSources.bingApiKeyPlaceholder")}
-                />
-              </div>
-              <Button
-                variant="outline"
-                onClick={() => listSites.mutate()}
-                disabled={
-                  !apiKey.trim() ||
-                  listSites.isPending ||
-                  !status.bing.canStoreKey
-                }
-              >
-                {listSites.isPending
-                  ? t("onboarding.checking")
-                  : t("freeSources.listVerifiedSites")}
-              </Button>
-              <div className="space-y-1.5 border-t pt-3">
-                <h3 className="font-medium">
-                  {t("freeSources.bingManualTitle")}
-                </h3>
-                <p className="text-muted-foreground">
-                  {t("freeSources.bingManualHint")}
-                </p>
-                <Input
-                  id="bing-manual-site"
-                  autoComplete="off"
-                  value={manualSite}
-                  onChange={(event) => setManualSite(event.target.value)}
-                  placeholder={t("freeSources.bingManualPlaceholder")}
-                />
-                <div className="flex flex-wrap gap-2">
-                  <Button
-                    variant="outline"
-                    onClick={() => saveManual.mutate(false)}
-                    disabled={
-                      !apiKey.trim() ||
-                      !manualSite.trim() ||
-                      saveManual.isPending ||
-                      !status.bing.canStoreKey
-                    }
-                  >
-                    {saveManual.isPending
-                      ? t("onboarding.checking")
-                      : t("freeSources.bingManualSave")}
-                  </Button>
-                  {ipBlocked ? (
-                    <Button
-                      variant="ghost"
-                      onClick={() => saveManual.mutate(true)}
-                      disabled={
-                        !apiKey.trim() ||
-                        !manualSite.trim() ||
-                        saveManual.isPending
-                      }
-                    >
-                      {t("freeSources.bingSaveUnverified")}
-                    </Button>
-                  ) : null}
-                </div>
-                {ipBlocked ? (
-                  <p className="text-muted-foreground">
-                    {t("freeSources.bingSaveUnverifiedHint")}
-                  </p>
-                ) : null}
-              </div>
-              {sites && sites.length > 0 ? (
-                <div className="space-y-1.5">
-                  <label htmlFor="bing-site" className="font-medium">
-                    {t("freeSources.verifiedSite")}
-                  </label>
-                  <select
-                    id="bing-site"
-                    className="border-input bg-background w-full rounded-md border px-3 py-2"
-                    value={selectedSite}
-                    onChange={(event) => setSelectedSite(event.target.value)}
-                  >
-                    {sites.map((site) => (
-                      <option key={site.url} value={site.url}>
-                        {site.url}
-                      </option>
-                    ))}
-                  </select>
-                  <Button
-                    onClick={() => saveBing.mutate()}
-                    disabled={!selectedSite || saveBing.isPending}
-                  >
-                    {saveBing.isPending
-                      ? t("common.saving")
-                      : t("freeSources.saveBing")}
-                  </Button>
-                </div>
-              ) : null}
-            </div>
+            <BingWebmasterOnboarding
+              canStoreKey={status.bing.canStoreKey}
+              apiKey={apiKey}
+              onApiKeyChange={(next) => {
+                setApiKey(next);
+                setSites(null);
+              }}
+              sites={sites}
+              selectedSite={selectedSite}
+              onSelectSite={setSelectedSite}
+              manualSite={manualSite}
+              onManualSiteChange={setManualSite}
+              ipBlocked={ipBlocked}
+              isListingSites={listSites.isPending}
+              isSavingSite={saveBing.isPending}
+              isSavingManual={saveManual.isPending}
+              onListSites={() => listSites.mutate()}
+              onSaveSite={() => saveBing.mutate()}
+              onSaveManual={(skip) => saveManual.mutate(skip)}
+            />
           )}
         </div>
       )}
