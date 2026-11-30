@@ -1,4 +1,5 @@
 import { Ga4ConnectionRepository } from "@/server/features/ga4/repositories/Ga4ConnectionRepository";
+import { SeoFactsRepository } from "@/server/features/free-sources/repositories/SeoFactsRepository";
 import { getFreeSourcesStatus } from "@/server/features/free-sources/services/FreeSourcesService";
 import { getBlockedProviderCallsStats } from "@/server/lib/provider-access";
 import { getOptionalEnvValue } from "@/server/lib/runtime-env";
@@ -13,6 +14,12 @@ import type {
 
 const STALE_THRESHOLD_MS = 48 * 60 * 60 * 1000;
 
+type LatestSyncRun = {
+  state: string;
+  completedAt: string | null;
+  errorMessage: string | null;
+} | null;
+
 function computeFreshness(
   fetchedAt: string | null | undefined,
   nowMs: number,
@@ -23,39 +30,76 @@ function computeFreshness(
   return nowMs - parsed > STALE_THRESHOLD_MS ? "stale" : "fresh";
 }
 
-function mapSnapshotState(
-  configured: boolean,
-  connected: boolean,
-  snapshot: FreeSourceSnapshotView | undefined,
-  freshness: SourceFreshness,
-): DataState {
-  if (!configured || !connected) return "not_configured";
-  if (!snapshot) return "insufficient_data";
-  if (snapshot.status === "error") return "provider_error";
-  if (snapshot.status === "skipped") return "insufficient_data";
-  return freshness === "stale" ? "stale" : "ok";
+function newestIso(a: string | null, b: string | null): string | null {
+  const ta = a ? Date.parse(a) : Number.NaN;
+  const tb = b ? Date.parse(b) : Number.NaN;
+  if (!Number.isFinite(ta)) return Number.isFinite(tb) ? b : null;
+  if (!Number.isFinite(tb)) return a;
+  return ta >= tb ? a : b;
+}
+
+function resolveCombinedHealth(input: {
+  configured: boolean;
+  connected: boolean;
+  snap?: FreeSourceSnapshotView;
+  syncRun?: LatestSyncRun;
+  nowMs: number;
+}): {
+  state: DataState;
+  freshness: SourceFreshness;
+  lastSuccessAt: string | null;
+  lastError: string | null;
+} {
+  if (!input.configured || !input.connected) {
+    return {
+      state: "not_configured",
+      freshness: "unknown",
+      lastSuccessAt: null,
+      lastError: null,
+    };
+  }
+  const snapOkAt = input.snap?.status === "ok" ? input.snap.fetchedAt : null;
+  const runOkAt =
+    input.syncRun?.state === "completed" ? input.syncRun.completedAt : null;
+  const lastSuccessAt = newestIso(snapOkAt, runOkAt);
+  const lastError =
+    input.syncRun?.state === "failed"
+      ? input.syncRun.errorMessage
+      : input.snap?.status === "error"
+        ? input.snap.message
+        : null;
+  const freshness = computeFreshness(lastSuccessAt, input.nowMs);
+  const state: DataState = lastSuccessAt
+    ? freshness === "stale"
+      ? "stale"
+      : "ok"
+    : lastError
+      ? "provider_error"
+      : "insufficient_data";
+  return { state, freshness, lastSuccessAt, lastError };
 }
 
 function buildGscHealth(
   status: FreeSourcesStatus,
   snap: FreeSourceSnapshotView | undefined,
+  syncRun: LatestSyncRun,
   nowMs: number,
 ): SourceHealthEntry {
-  const freshness = computeFreshness(snap?.fetchedAt, nowMs);
-  const state = mapSnapshotState(
-    status.googleSearchConsole.configured,
-    status.googleSearchConsole.connected,
+  const { state, freshness, lastSuccessAt, lastError } = resolveCombinedHealth({
+    configured: status.googleSearchConsole.configured,
+    connected: status.googleSearchConsole.connected,
     snap,
-    freshness,
-  );
+    syncRun,
+    nowMs,
+  });
   let nextSafeAction = "Sẵn sàng.";
   if (!status.googleSearchConsole.configured) {
     nextSafeAction =
       "Cấu hình GOOGLE_CLIENT_ID / GOOGLE_CLIENT_SECRET trên máy chủ.";
   } else if (!status.googleSearchConsole.connected) {
     nextSafeAction = "Kết nối và chọn property đã xác minh.";
-  } else if (state === "stale") {
-    nextSafeAction = "Chạy làm mới để cập nhật dữ liệu 28 ngày gần nhất.";
+  } else if (state === "stale" || state === "insufficient_data") {
+    nextSafeAction = "Chạy đồng bộ để cập nhật dữ liệu 28 ngày gần nhất.";
   }
   return {
     source: "gsc",
@@ -63,11 +107,11 @@ function buildGscHealth(
     configured: status.googleSearchConsole.configured,
     verified: status.googleSearchConsole.connected,
     state,
-    lastSuccessAt: snap?.status === "ok" ? snap.fetchedAt : null,
+    lastSuccessAt,
     freshness,
     coverage: status.googleSearchConsole.siteUrl ?? "Chưa chọn property",
     quotaSummary: "Hạn mức miễn phí theo Google Cloud OAuth",
-    lastError: snap?.status === "error" ? snap.message : null,
+    lastError,
     nextSafeAction,
   };
 }
@@ -75,23 +119,24 @@ function buildGscHealth(
 function buildBingHealth(
   status: FreeSourcesStatus,
   snap: FreeSourceSnapshotView | undefined,
+  syncRun: LatestSyncRun,
   nowMs: number,
 ): SourceHealthEntry {
-  const freshness = computeFreshness(snap?.fetchedAt, nowMs);
-  const state = mapSnapshotState(
-    status.bing.canStoreKey,
-    status.bing.connected,
+  const { state, freshness, lastSuccessAt, lastError } = resolveCombinedHealth({
+    configured: status.bing.canStoreKey,
+    connected: status.bing.connected,
     snap,
-    freshness,
-  );
+    syncRun,
+    nowMs,
+  });
   let nextSafeAction = "Sẵn sàng.";
   if (!status.bing.canStoreKey) {
     nextSafeAction = "Đặt BETTER_AUTH_SECRET (>= 32 ký tự) để mã hóa API key.";
   } else if (!status.bing.connected) {
     nextSafeAction =
       "Nhập API key và chọn site đã xác minh trong Bing Webmaster.";
-  } else if (state === "stale") {
-    nextSafeAction = "Làm mới snapshot Bing Webmaster.";
+  } else if (state === "stale" || state === "insufficient_data") {
+    nextSafeAction = "Đồng bộ lại dữ liệu Bing Webmaster.";
   }
   return {
     source: "bing_webmaster",
@@ -99,11 +144,11 @@ function buildBingHealth(
     configured: status.bing.canStoreKey,
     verified: status.bing.connected,
     state,
-    lastSuccessAt: snap?.status === "ok" ? snap.fetchedAt : null,
+    lastSuccessAt,
     freshness,
     coverage: status.bing.siteUrl ?? "Chưa chọn site",
     quotaSummary: "Theo API key của tài khoản Bing Webmaster",
-    lastError: snap?.status === "error" ? snap.message : null,
+    lastError,
     nextSafeAction,
   };
 }
@@ -113,24 +158,23 @@ function buildPagespeedHealth(
   snap: FreeSourceSnapshotView | undefined,
   nowMs: number,
 ): SourceHealthEntry {
-  const freshness = computeFreshness(snap?.fetchedAt, nowMs);
-  const state = mapSnapshotState(
-    status.pagespeed.configured,
-    true,
+  const { state, freshness, lastSuccessAt, lastError } = resolveCombinedHealth({
+    configured: status.pagespeed.configured,
+    connected: status.pagespeed.configured,
     snap,
-    freshness,
-  );
+    nowMs,
+  });
   return {
     source: "pagespeed",
     label: "PageSpeed Insights",
     configured: status.pagespeed.configured,
     verified: status.pagespeed.configured,
     state,
-    lastSuccessAt: snap?.status === "ok" ? snap.fetchedAt : null,
+    lastSuccessAt,
     freshness,
     coverage: "Lab Lighthouse (origin/URL khi chạy)",
     quotaSummary: "PAGESPEED_API_KEY (không chạy cron tự động)",
-    lastError: snap?.status === "error" ? snap.message : null,
+    lastError,
     nextSafeAction: status.pagespeed.configured
       ? "Sẵn sàng cho kiểm tra Lighthouse miễn phí."
       : "Thiết lập PAGESPEED_API_KEY trên máy chủ.",
@@ -142,43 +186,70 @@ export async function getSourceHealth(input: {
 }): Promise<ProjectSourceHealthReport> {
   const now = new Date();
   const nowMs = now.getTime();
-  const [status, ga4, serpProvider, openSerpEnabled, openSerpUrl, openSerpMax] =
-    await Promise.all([
-      getFreeSourcesStatus(input),
-      Ga4ConnectionRepository.getByProjectId(input.projectId),
-      getOptionalEnvValue("SERP_PROVIDER"),
-      getOptionalEnvValue("OPENSERP_ENABLED"),
-      getOptionalEnvValue("OPENSERP_URL"),
-      getOptionalEnvValue("OPENSERP_MAX_KEYWORDS_PER_DAY"),
-    ]);
+  const [
+    status,
+    ga4,
+    syncRuns,
+    serpProvider,
+    openSerpEnabled,
+    openSerpUrl,
+    openSerpMax,
+    serpApiKey,
+    serpApiMax,
+  ] = await Promise.all([
+    getFreeSourcesStatus(input),
+    Ga4ConnectionRepository.getByProjectId(input.projectId),
+    SeoFactsRepository.listLatestSyncRunsByProject(input.projectId),
+    getOptionalEnvValue("SERP_PROVIDER"),
+    getOptionalEnvValue("OPENSERP_ENABLED"),
+    getOptionalEnvValue("OPENSERP_URL"),
+    getOptionalEnvValue("OPENSERP_MAX_KEYWORDS_PER_DAY"),
+    getOptionalEnvValue("SERPAPI_API_KEY"),
+    getOptionalEnvValue("SERPAPI_MAX_KEYWORDS_PER_DAY"),
+  ]);
 
   const snapshotBySource = new Map(
     status.snapshots.map((item) => [item.source, item] as const),
   );
+  const ga4Health = resolveCombinedHealth({
+    configured: status.googleSearchConsole.configured,
+    connected: Boolean(ga4),
+    syncRun: syncRuns.ga4,
+    nowMs,
+  });
 
+  const providerMode = serpProvider?.trim().toLowerCase() ?? "";
   const openSerpConfigured =
-    serpProvider?.trim().toLowerCase() === "openserp" &&
+    providerMode === "openserp" &&
     openSerpEnabled?.trim().toLowerCase() === "true" &&
     Boolean(openSerpUrl?.trim());
-  const openSerpDailyQuota = openSerpMax?.trim() || "20";
+  const serpApiConfigured =
+    providerMode === "serpapi" && Boolean(serpApiKey?.trim());
 
   const sources: SourceHealthEntry[] = [
-    buildGscHealth(status, snapshotBySource.get("gsc"), nowMs),
-    buildBingHealth(status, snapshotBySource.get("bing"), nowMs),
+    buildGscHealth(status, snapshotBySource.get("gsc"), syncRuns.gsc, nowMs),
+    buildBingHealth(
+      status,
+      snapshotBySource.get("bing"),
+      syncRuns.bing_webmaster,
+      nowMs,
+    ),
     {
       source: "ga4",
       label: "Google Analytics 4",
       configured: status.googleSearchConsole.configured,
       verified: Boolean(ga4),
-      state: ga4 ? "ok" : "not_configured",
-      lastSuccessAt: ga4?.updatedAt ?? null,
-      freshness: ga4 ? "fresh" : "unknown",
+      state: ga4Health.state,
+      lastSuccessAt: ga4Health.lastSuccessAt,
+      freshness: ga4Health.freshness,
       coverage: ga4?.propertyDisplayName ?? "Chưa gắn property GA4",
       quotaSummary: "GA4 Data API miễn phí theo quota property",
-      lastError: null,
-      nextSafeAction: ga4
-        ? "Sẵn sàng đối chiếu organic sessions & key events."
-        : "Kết nối GA4 property để đối chiếu chuyển đổi theo trang.",
+      lastError: ga4Health.lastError,
+      nextSafeAction: !ga4
+        ? "Kết nối GA4 property để đối chiếu chuyển đổi theo trang."
+        : ga4Health.state === "stale" || ga4Health.state === "insufficient_data"
+          ? "Chạy đồng bộ để cập nhật organic sessions & key events từ GA4."
+          : "Sẵn sàng đối chiếu organic sessions & key events.",
     },
     buildPagespeedHealth(status, snapshotBySource.get("pagespeed"), nowMs),
     {
@@ -197,6 +268,21 @@ export async function getSourceHealth(input: {
         : "Đặt CRUX_API_KEY hoặc bật CrUX trên PAGESPEED_API_KEY.",
     },
     {
+      source: "serpapi",
+      label: "SerpApi (Google SERP)",
+      configured: serpApiConfigured,
+      verified: serpApiConfigured,
+      state: serpApiConfigured ? "ok" : "not_configured",
+      lastSuccessAt: null,
+      freshness: "unknown",
+      coverage: "Google Organic SERP (cache 6h, depth 10/trang)",
+      quotaSummary: `${serpApiMax?.trim() || "8"} uncached requests/dự án/ngày UTC`,
+      lastError: null,
+      nextSafeAction: serpApiConfigured
+        ? "Sẵn sàng kiểm tra SERP trực tiếp từ Workers."
+        : "Đặt SERP_PROVIDER=serpapi và SERPAPI_API_KEY nếu không tự host OpenSERP.",
+    },
+    {
       source: "openserp",
       label: "OpenSERP (Self-hosted SERP)",
       configured: openSerpConfigured,
@@ -205,7 +291,7 @@ export async function getSourceHealth(input: {
       lastSuccessAt: null,
       freshness: "unknown",
       coverage: "Top-N SERP quan sát được (region hint, không theo thành phố)",
-      quotaSummary: `${openSerpDailyQuota} uncached requests/dự án/ngày UTC`,
+      quotaSummary: `${openSerpMax?.trim() || "20"} uncached requests/dự án/ngày UTC`,
       lastError: null,
       nextSafeAction: openSerpConfigured
         ? "Sẵn sàng theo dõi thứ hạng trong hạn mức ngày."

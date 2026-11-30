@@ -8,6 +8,7 @@ import {
   getBingQueryStats,
   type BingQuerySummary,
 } from "@/server/lib/free-sources/bing";
+import { normalizeAndValidateStartUrl } from "@/server/lib/audit/url-policy";
 import { isFreeSourcesOnly } from "@/server/lib/free-sources/mode";
 import { runPagespeedReport } from "@/server/lib/free-sources/pagespeed";
 import { buildPagespeedSnapshotSummary } from "@/server/lib/free-sources/pagespeedReport";
@@ -222,12 +223,17 @@ async function refreshGsc(input: {
   }
 }
 
-async function refreshPagespeed(input: {
+/** Run PageSpeed Insights (mobile & desktop) on-demand for a custom URL or the project domain. */
+export async function runPagespeedCheckForProject(input: {
   projectId: string;
   organizationId: string;
   domain: string | null | undefined;
+  targetUrl?: string | null;
 }): Promise<FreeSourceSnapshotView> {
-  const url = projectWebsiteUrlFromDomain(input.domain);
+  const customUrl = input.targetUrl?.trim();
+  const url = customUrl
+    ? await normalizeAndValidateStartUrl(customUrl)
+    : projectWebsiteUrlFromDomain(input.domain);
   if (!url) {
     return recordSnapshot({
       ...input,
@@ -283,6 +289,14 @@ async function refreshPagespeed(input: {
     message: `PageSpeed Insights (${done.strategy}) scored performance ${done.run.scores.performanceScore ?? "n/a"} for ${url}.`,
     summary,
   });
+}
+
+async function refreshPagespeed(input: {
+  projectId: string;
+  organizationId: string;
+  domain: string | null | undefined;
+}): Promise<FreeSourceSnapshotView> {
+  return runPagespeedCheckForProject(input);
 }
 
 async function refreshBing(input: {

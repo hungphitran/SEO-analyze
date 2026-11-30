@@ -26,3 +26,8 @@ export const openPageRankSchema = z.object({
   projectId: z.string().min(1),
   domain: z.string().trim().min(1).max(2048),
 });
+
+export const runPagespeedCheckSchema = z.object({
+  projectId: z.string().min(1),
+  url: z.string().trim().max(2048).optional(),
+});

@@ -1,8 +1,10 @@
 import { getProjectCrawlDiff } from "@/server/features/audit/services/ProjectCrawlDiffService";
 import { DashboardService } from "@/server/features/dashboard/services/DashboardService";
 import { KeywordOpportunityRepository } from "@/server/features/free-sources/repositories/KeywordOpportunityRepository";
+import { getFreeSourcesStatus } from "@/server/features/free-sources/services/FreeSourcesService";
 import { getGeoEvidenceSummary } from "@/server/features/free-sources/services/GeoEvidenceService";
 import { getCruxVitals } from "@/server/features/free-sources/services/RealUserSignalsService";
+import { readPagespeedSnapshot } from "@/shared/pagespeed-detail";
 import { rateCruxMetric } from "@/shared/real-user-signals";
 import {
   buildDecliningPages,
@@ -82,6 +84,21 @@ async function collectGsc(
   }
 }
 
+function toPsiReportRow(
+  d: NonNullable<ReturnType<typeof readPagespeedSnapshot>>["mobile"],
+) {
+  return d
+    ? {
+        performance: d.scores.performance,
+        accessibility: d.scores.accessibility,
+        bestPractices: d.scores["best-practices"],
+        seo: d.scores.seo,
+        lcp: d.metrics.largestContentfulPaint.displayValue,
+        cls: d.metrics.cumulativeLayoutShift.displayValue,
+      }
+    : null;
+}
+
 /**
  * Build and save the AI-free summary report for a project. Regenerating on the
  * same day updates that day's report instead of tripping the unique-title rule.
@@ -93,21 +110,29 @@ export async function createSummaryReport(input: {
   projectName: string;
   domain: string | null;
 }): Promise<{ reportId: string; title: string; created: boolean }> {
-  const [gsc, overview, opportunities, crawlDiffRes, cruxRes, geoRes] =
-    await Promise.all([
-      collectGsc(input.projectId),
-      DashboardService.getOverview({
-        projectId: input.projectId,
-        domain: input.domain,
-      }),
-      KeywordOpportunityRepository.list({
-        projectId: input.projectId,
-        limit: 10,
-      }).catch(() => []),
-      getProjectCrawlDiff({ projectId: input.projectId }).catch(() => null),
-      getCruxVitals({ domain: input.domain }).catch(() => null),
-      getGeoEvidenceSummary(input.projectId).catch(() => null),
-    ]);
+  const [
+    gsc,
+    overview,
+    opportunities,
+    crawlDiffRes,
+    cruxRes,
+    freeStatus,
+    geoRes,
+  ] = await Promise.all([
+    collectGsc(input.projectId),
+    DashboardService.getOverview({
+      projectId: input.projectId,
+      domain: input.domain,
+    }),
+    KeywordOpportunityRepository.list({
+      projectId: input.projectId,
+      limit: 10,
+    }).catch(() => []),
+    getProjectCrawlDiff({ projectId: input.projectId }).catch(() => null),
+    getCruxVitals({ domain: input.domain }).catch(() => null),
+    getFreeSourcesStatus({ projectId: input.projectId }).catch(() => null),
+    getGeoEvidenceSummary(input.projectId).catch(() => null),
+  ]);
 
   const crawlDiff: SummaryReportInput["crawlDiff"] =
     crawlDiffRes && crawlDiffRes.available
@@ -166,6 +191,19 @@ export async function createSummaryReport(input: {
         }
       : null;
 
+  const psiSnap = freeStatus?.snapshots.find((s) => s.source === "pagespeed");
+  const psiParsed = psiSnap?.summary
+    ? readPagespeedSnapshot(psiSnap.summary)
+    : null;
+  const pagespeed: SummaryReportInput["pagespeed"] =
+    psiParsed && (psiParsed.mobile || psiParsed.desktop)
+      ? {
+          url: psiParsed.url,
+          mobile: toPsiReportRow(psiParsed.mobile),
+          desktop: toPsiReportRow(psiParsed.desktop),
+        }
+      : null;
+
   const report = renderSummaryReport({
     projectName: input.projectName,
     domain: input.domain,
@@ -180,6 +218,7 @@ export async function createSummaryReport(input: {
     })),
     crawlDiff,
     crux,
+    pagespeed,
     geoEvidence,
   });
   const existing = await ReportRepository.findReportByTitle(

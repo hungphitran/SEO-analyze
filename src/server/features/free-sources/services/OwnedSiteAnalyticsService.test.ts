@@ -16,6 +16,10 @@ describe("OwnedSiteAnalyticsService", () => {
     expect(normalizePageUrl("https://example.com/")).toBe(
       "https://example.com/",
     );
+    expect(normalizePageUrl("/blog/seo/?utm=1", "https://example.com/")).toBe(
+      "https://example.com/blog/seo?utm=1",
+    );
+    expect(normalizePageUrl("/blog/seo/")).toBe("/blog/seo");
     expect(normalizePageUrl("(not set)")).toBeNull();
   });
 

@@ -3,6 +3,7 @@ import { getProjectCrawlDiff } from "@/server/features/audit/services/ProjectCra
 import { KeywordOpportunityRepository } from "@/server/features/free-sources/repositories/KeywordOpportunityRepository";
 import { getBingSiteDetails } from "@/server/features/free-sources/services/BingDetailsService";
 import { getBingLinkSampleHistory } from "@/server/features/free-sources/services/BingLinkSnapshotService";
+import { getFreeSourcesStatus } from "@/server/features/free-sources/services/FreeSourcesService";
 import { getGeoEvidenceSummary } from "@/server/features/free-sources/services/GeoEvidenceService";
 import { getCruxVitals } from "@/server/features/free-sources/services/RealUserSignalsService";
 import { getSerpCompetitorGap } from "@/server/features/free-sources/services/SerpCompetitorGapService";
@@ -16,6 +17,7 @@ import {
 import { withMcpProjectAuth } from "@/server/mcp/project-auth";
 import { projectIdSchema } from "@/server/mcp/schemas";
 import { formatMcpTable } from "@/server/mcp/table";
+import { readPagespeedSnapshot } from "@/shared/pagespeed-detail";
 
 const projectOnlyInput = {
   projectId: projectIdSchema,
@@ -213,11 +215,12 @@ export const getFreeSiteSignalsTool = {
   config: {
     title: "Get free site signals",
     description:
-      "Aggregate free owned-site signals: Bing Webmaster pages/links/crawl issues + link sample history, CrUX real-user Core Web Vitals, and SERP competitor overlap & content gaps from tracked keywords.",
+      "Aggregate free owned-site signals: Bing Webmaster pages/links/crawl issues + link sample history, PageSpeed Insights Lighthouse snapshot, CrUX real-user Core Web Vitals, and SERP competitor overlap & content gaps from tracked keywords.",
     inputSchema: projectOnlyInput,
     outputSchema: z.looseObject({
       bing: looseObjectOutputSchema,
       bingLinkHistory: looseObjectOutputSchema,
+      pagespeed: looseObjectOutputSchema,
       crux: looseObjectOutputSchema,
       serpCompetitorGap: looseObjectOutputSchema,
       ...optionalMetaOutputSchema,
@@ -229,25 +232,44 @@ export const getFreeSiteSignalsTool = {
     },
   },
   handler: withMcpProjectAuth(async (_args: ProjectOnlyArgs, context) => {
-    const [bing, bingLinkHistory, crux, serpCompetitorGap] = await Promise.all([
-      getBingSiteDetails({ projectId: context.project.id }),
-      getBingLinkSampleHistory(context.project.id),
-      getCruxVitals({ domain: context.project.domain }).catch((err) => ({
-        state: "error" as const,
-        message: err instanceof Error ? err.message : String(err),
-      })),
-      getSerpCompetitorGap({
-        projectId: context.project.id,
-        projectDomain: context.project.domain ?? null,
-      }),
-    ]);
+    const [bing, bingLinkHistory, freeSourcesStatus, crux, serpCompetitorGap] =
+      await Promise.all([
+        getBingSiteDetails({ projectId: context.project.id }),
+        getBingLinkSampleHistory(context.project.id),
+        getFreeSourcesStatus({ projectId: context.project.id }),
+        getCruxVitals({ domain: context.project.domain }).catch((err) => ({
+          state: "error" as const,
+          message: err instanceof Error ? err.message : String(err),
+        })),
+        getSerpCompetitorGap({
+          projectId: context.project.id,
+          projectDomain: context.project.domain ?? null,
+        }),
+      ]);
+
+    const pagespeedSnapshot = freeSourcesStatus.snapshots.find(
+      (s) => s.source === "pagespeed",
+    );
+    const pagespeedDetail = pagespeedSnapshot?.summary
+      ? readPagespeedSnapshot(pagespeedSnapshot.summary)
+      : null;
+    const pagespeed = {
+      configured: freeSourcesStatus.pagespeed.configured,
+      status: pagespeedSnapshot?.status ?? "not_run",
+      fetchedAt: pagespeedSnapshot?.fetchedAt ?? null,
+      message: pagespeedSnapshot?.message ?? null,
+      url: pagespeedDetail?.url ?? null,
+      mobileScores: pagespeedDetail?.mobile?.scores ?? null,
+      desktopScores: pagespeedDetail?.desktop?.scores ?? null,
+    };
 
     return mcpResponse({
-      text: `Free site signals: Bing connected=${bing.connected}, CrUX state=${crux.state}, SERP competitors=${serpCompetitorGap.competitors.length}, Content gaps=${serpCompetitorGap.contentGapCandidates.length}.`,
+      text: `Free site signals: Bing connected=${bing.connected}, PageSpeed status=${pagespeed.status}, CrUX state=${crux.state}, SERP competitors=${serpCompetitorGap.competitors.length}, Content gaps=${serpCompetitorGap.contentGapCandidates.length}.`,
       meta: buildProjectMeta(context, context.project.id),
       structuredContent: {
         bing,
         bingLinkHistory,
+        pagespeed,
         crux,
         serpCompetitorGap,
       },

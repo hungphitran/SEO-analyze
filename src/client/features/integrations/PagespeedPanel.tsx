@@ -1,23 +1,21 @@
-import { useState } from "react";
 import { cn } from "cn";
-import {
-  SCORE_TEXT_CLASS,
-  SeverityBadge,
-  scoreTone,
-} from "@/client/features/audit/shared";
-import { PagespeedFieldDataView } from "@/client/features/pagespeed/PagespeedFieldDataView";
-import {
-  formatBytes,
-  formatMs,
-} from "@/client/features/lighthouse/issues/format";
+import { ArrowLeftRight, Monitor, Smartphone } from "lucide-react";
+import { useState } from "react";
+import { ExternalUrlCell } from "@/client/components/table/url";
 import { Button } from "@/client/components/ui/button";
+import { SCORE_TEXT_CLASS, scoreTone } from "@/client/features/audit/shared";
+import {
+  PagespeedCompareView,
+  PagespeedIssuesSection,
+} from "@/client/features/integrations/PagespeedIssuesSection";
+import { PagespeedFieldDataView } from "@/client/features/pagespeed/PagespeedFieldDataView";
 import { t, type MessageKey } from "@/shared/i18n";
 import {
   readPagespeedSnapshot,
   type PagespeedSnapshotDetail,
 } from "@/shared/pagespeed-detail";
 
-type Strategy = "mobile" | "desktop";
+type StrategyView = "mobile" | "desktop" | "compare";
 
 const SCORE_LABELS: {
   key: keyof PagespeedSnapshotDetail["scores"];
@@ -29,15 +27,73 @@ const SCORE_LABELS: {
   { key: "seo", label: "audit.seo" },
 ];
 
-const CATEGORY_LABELS: Record<
-  PagespeedSnapshotDetail["issues"][number]["category"],
-  MessageKey
-> = {
-  performance: "audit.performance",
-  accessibility: "audit.accessibility",
-  "best-practices": "audit.bestPractices",
-  seo: "audit.seo",
-};
+const GAUGE_RADIUS = 24;
+const GAUGE_CIRCUMFERENCE = 2 * Math.PI * GAUGE_RADIUS;
+
+function strokeClassForScore(score: number | null): string {
+  const tone = scoreTone(score);
+  if (tone === "success") return "stroke-emerald-500";
+  if (tone === "warning") return "stroke-amber-500";
+  if (tone === "destructive") return "stroke-destructive";
+  return "stroke-muted-foreground/30";
+}
+
+function ScoreGaugeTile({
+  label,
+  score,
+}: {
+  label: string;
+  score: number | null;
+}) {
+  const tone = scoreTone(score);
+  const clamped = score == null ? 0 : Math.max(0, Math.min(100, score));
+  const dashOffset =
+    GAUGE_CIRCUMFERENCE - (clamped / 100) * GAUGE_CIRCUMFERENCE;
+
+  return (
+    <div className="flex flex-col items-center justify-center gap-2 rounded-xl border border-border/80 bg-card px-3 py-3 text-center transition-all duration-200 hover:-translate-y-0.5 hover:border-primary/30 hover:shadow-sm">
+      <div className="relative grid size-16 place-items-center">
+        <svg
+          viewBox="0 0 60 60"
+          className="size-16 -rotate-90"
+          aria-hidden="true"
+        >
+          <circle
+            cx="30"
+            cy="30"
+            r={GAUGE_RADIUS}
+            fill="none"
+            strokeWidth="4.5"
+            className="stroke-muted"
+          />
+          <circle
+            cx="30"
+            cy="30"
+            r={GAUGE_RADIUS}
+            fill="none"
+            strokeWidth="4.5"
+            strokeLinecap="round"
+            strokeDasharray={GAUGE_CIRCUMFERENCE}
+            strokeDashoffset={dashOffset}
+            className={cn(
+              "transition-all duration-700 ease-out",
+              strokeClassForScore(score),
+            )}
+          />
+        </svg>
+        <span
+          className={cn(
+            "absolute text-lg font-bold tabular-nums",
+            tone ? SCORE_TEXT_CLASS[tone] : "text-muted-foreground",
+          )}
+        >
+          {score ?? "—"}
+        </span>
+      </div>
+      <div className="text-xs font-medium text-muted-foreground">{label}</div>
+    </div>
+  );
+}
 
 function metricRows(metrics: PagespeedSnapshotDetail["metrics"]) {
   return [
@@ -52,111 +108,43 @@ function metricRows(metrics: PagespeedSnapshotDetail["metrics"]) {
   ] as const;
 }
 
-function Savings({
-  issue,
+function StrategyDetail({
+  detail,
+  strategy,
 }: {
-  issue: PagespeedSnapshotDetail["issues"][number];
+  detail: PagespeedSnapshotDetail;
+  strategy: "mobile" | "desktop";
 }) {
-  const parts = [
-    issue.impactMs ? formatMs(issue.impactMs) : null,
-    issue.impactBytes ? formatBytes(issue.impactBytes) : null,
-  ].filter((part): part is string => part != null);
-  if (parts.length === 0) {
-    return <span className="text-muted-foreground">—</span>;
-  }
-  return <span className="tabular-nums">{parts.join(" / ")}</span>;
-}
-
-function IssueList({ detail }: { detail: PagespeedSnapshotDetail }) {
-  if (detail.issues.length === 0) {
-    return <p className="text-muted-foreground text-sm">{t("psi.noIssues")}</p>;
-  }
-  // Biggest estimated saving first; audits without a saving follow by severity.
-  // oxlint-disable-next-line eslint-plugin-unicorn/no-array-sort -- sorting a local copy; the client lib target predates toSorted
-  const ordered = [...detail.issues].sort(
-    (a, b) =>
-      (b.impactMs ?? 0) - (a.impactMs ?? 0) ||
-      (b.impactBytes ?? 0) - (a.impactBytes ?? 0),
-  );
-  return (
-    <div className="space-y-2">
-      <ul className="space-y-1.5">
-        {ordered.map((issue) => (
-          <li
-            key={`${issue.category}-${issue.auditKey}`}
-            className="flex flex-wrap items-baseline justify-between gap-2 border-t border-border/60 pt-1.5"
-          >
-            <span className="flex flex-wrap items-center gap-2">
-              <SeverityBadge severity={issue.severity}>
-                {issue.severity}
-              </SeverityBadge>
-              <span>{issue.title}</span>
-              {issue.displayValue ? (
-                <span className="text-muted-foreground text-xs">
-                  {issue.displayValue}
-                </span>
-              ) : null}
-            </span>
-            <span className="flex items-center gap-3 text-xs text-muted-foreground">
-              <span>{t(CATEGORY_LABELS[issue.category])}</span>
-              <span title={t("psi.savings")}>
-                <Savings issue={issue} />
-              </span>
-            </span>
-          </li>
-        ))}
-      </ul>
-      <p className="text-muted-foreground text-xs">
-        {detail.issueCount > detail.issues.length
-          ? t("psi.issuesTruncated", {
-              shown: detail.issues.length,
-              total: detail.issueCount,
-            })
-          : t("psi.issuesCount", { total: detail.issueCount })}
-      </p>
-    </div>
-  );
-}
-
-function StrategyDetail({ detail }: { detail: PagespeedSnapshotDetail }) {
   const metrics = metricRows(detail.metrics).filter(
     ([, metric]) => metric.displayValue != null,
   );
   return (
-    <div className="space-y-4">
+    <div className="space-y-4 animate-in fade-in-0 duration-200">
       <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-        {SCORE_LABELS.map(({ key, label }) => {
-          const score = detail.scores[key];
-          const tone = scoreTone(score);
-          return (
-            <div
-              key={key}
-              className="rounded-lg border border-border px-3 py-2 text-center"
-            >
-              <div
-                className={cn(
-                  "font-bold text-2xl",
-                  tone ? SCORE_TEXT_CLASS[tone] : "text-muted-foreground",
-                )}
-              >
-                {score ?? "—"}
-              </div>
-              <div className="text-muted-foreground text-xs">{t(label)}</div>
-            </div>
-          );
-        })}
+        {SCORE_LABELS.map(({ key, label }) => (
+          <ScoreGaugeTile
+            key={key}
+            label={t(label)}
+            score={detail.scores[key]}
+          />
+        ))}
       </div>
 
       <section className="space-y-2">
-        <h4 className="font-medium text-sm">{t("psi.labTitle")}</h4>
+        <h4 className="text-sm font-medium">{t("psi.labTitle")}</h4>
         {metrics.length === 0 ? (
-          <p className="text-muted-foreground text-sm">{t("psi.labNone")}</p>
+          <p className="text-sm text-muted-foreground">{t("psi.labNone")}</p>
         ) : (
-          <div className="grid grid-cols-2 gap-x-4 gap-y-1 sm:grid-cols-4">
+          <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
             {metrics.map(([label, metric]) => (
-              <div key={label} className="flex justify-between gap-2">
-                <span className="text-muted-foreground text-xs">{label}</span>
-                <span className="font-medium tabular-nums">
+              <div
+                key={label}
+                className="flex items-center justify-between gap-2 rounded-lg border border-border/70 bg-muted/25 px-3 py-2"
+              >
+                <span className="text-xs font-medium text-muted-foreground">
+                  {label}
+                </span>
+                <span className="text-sm font-semibold tabular-nums">
                   {metric.displayValue}
                 </span>
               </div>
@@ -168,11 +156,11 @@ function StrategyDetail({ detail }: { detail: PagespeedSnapshotDetail }) {
       <PagespeedFieldDataView data={detail.fieldData} />
 
       <section className="space-y-2">
-        <h4 className="font-medium text-sm">{t("psi.issuesTitle")}</h4>
-        <IssueList detail={detail} />
+        <h4 className="text-sm font-medium">{t("psi.issuesTitle")}</h4>
+        <PagespeedIssuesSection detail={detail} strategy={strategy} />
       </section>
 
-      <p className="text-muted-foreground text-xs">
+      <p className="text-xs text-muted-foreground">
         {detail.lighthouseVersion
           ? t("psi.lighthouseVersion", { version: detail.lighthouseVersion })
           : null}
@@ -188,50 +176,88 @@ function StrategyDetail({ detail }: { detail: PagespeedSnapshotDetail }) {
 
 /**
  * PageSpeed Insights result kept in the latest snapshot: both strategies,
- * with scores, lab metrics, real-user data and the failed audits.
+ * with animated score gauges, comparison table, lab metrics, real-user data,
+ * and filterable failed audits.
  */
 export function PagespeedPanel({ summary }: { summary: unknown }) {
-  const [strategy, setStrategy] = useState<Strategy>("mobile");
+  const [strategy, setStrategy] = useState<StrategyView>("mobile");
   const view = readPagespeedSnapshot(summary);
   if (!view) return null;
 
-  const detail = strategy === "mobile" ? view.mobile : view.desktop;
-  const error = strategy === "mobile" ? view.mobileError : view.desktopError;
+  const detail =
+    strategy === "desktop"
+      ? view.desktop
+      : strategy === "mobile"
+        ? view.mobile
+        : null;
+  const error =
+    strategy === "desktop"
+      ? view.desktopError
+      : strategy === "mobile"
+        ? view.mobileError
+        : null;
 
   return (
     <section className="space-y-3 border-t border-border pt-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <h3 className="font-medium">{t("psi.title")}</h3>
-        <div className="flex gap-1">
-          {(["mobile", "desktop"] as const).map((value) => (
-            <Button
-              key={value}
-              size="sm"
-              variant={value === strategy ? "secondary" : "outline"}
-              aria-pressed={value === strategy}
-              onClick={() => setStrategy(value)}
-            >
-              {value === "mobile" ? t("common.mobile") : t("common.desktop")}
-            </Button>
-          ))}
+        <div className="min-w-0 space-y-0.5">
+          <h3 className="font-medium">{t("psi.title")}</h3>
+          {view.url ? (
+            <div className="text-xs text-muted-foreground">
+              <ExternalUrlCell value={view.url} label={view.url} />
+            </div>
+          ) : null}
+        </div>
+        <div className="flex flex-wrap gap-1">
+          <Button
+            type="button"
+            size="sm"
+            variant={strategy === "mobile" ? "secondary" : "outline"}
+            aria-pressed={strategy === "mobile"}
+            onClick={() => setStrategy("mobile")}
+          >
+            <Smartphone className="size-3.5" />
+            {t("common.mobile")}
+          </Button>
+          <Button
+            type="button"
+            size="sm"
+            variant={strategy === "desktop" ? "secondary" : "outline"}
+            aria-pressed={strategy === "desktop"}
+            onClick={() => setStrategy("desktop")}
+          >
+            <Monitor className="size-3.5" />
+            {t("common.desktop")}
+          </Button>
+          <Button
+            type="button"
+            size="sm"
+            variant={strategy === "compare" ? "secondary" : "outline"}
+            aria-pressed={strategy === "compare"}
+            disabled={!view.mobile && !view.desktop}
+            onClick={() => setStrategy("compare")}
+          >
+            <ArrowLeftRight className="size-3.5" />
+            So sánh
+          </Button>
         </div>
       </div>
-      {view.url ? (
-        <p className="break-all text-muted-foreground text-xs">{view.url}</p>
-      ) : null}
-      {detail ? (
-        <StrategyDetail detail={detail} />
+
+      {strategy === "compare" ? (
+        <PagespeedCompareView mobile={view.mobile} desktop={view.desktop} />
+      ) : detail ? (
+        <StrategyDetail detail={detail} strategy={strategy} />
       ) : error ? (
-        <p className="text-destructive text-sm">
+        <p className="text-sm text-destructive">
           {t("psi.strategyError", { message: error })}
         </p>
       ) : (
-        <p className="text-muted-foreground text-sm">
+        <p className="text-sm text-muted-foreground">
           {t("psi.strategyMissing")}
         </p>
       )}
       {view.legacy ? (
-        <p className="text-muted-foreground text-xs">{t("psi.legacy")}</p>
+        <p className="text-xs text-muted-foreground">{t("psi.legacy")}</p>
       ) : null}
     </section>
   );

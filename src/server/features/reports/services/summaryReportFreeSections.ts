@@ -123,6 +123,71 @@ export function cruxSection(crux: {
   );
 }
 
+export function pagespeedSection(ps: {
+  url: string | null;
+  mobile: {
+    performance: number | null;
+    accessibility: number | null;
+    bestPractices: number | null;
+    seo: number | null;
+    lcp: string | null;
+    cls: string | null;
+  } | null;
+  desktop: {
+    performance: number | null;
+    accessibility: number | null;
+    bestPractices: number | null;
+    seo: number | null;
+    lcp: string | null;
+    cls: string | null;
+  } | null;
+}): string {
+  const score = (val: number | null | undefined) =>
+    val != null ? number.format(val) : "—";
+  const rows: string[][] = [];
+  if (ps.mobile) {
+    rows.push([
+      "Di động",
+      score(ps.mobile.performance),
+      score(ps.mobile.accessibility),
+      score(ps.mobile.bestPractices),
+      score(ps.mobile.seo),
+      ps.mobile.lcp ?? "—",
+      ps.mobile.cls ?? "—",
+    ]);
+  }
+  if (ps.desktop) {
+    rows.push([
+      "Máy tính",
+      score(ps.desktop.performance),
+      score(ps.desktop.accessibility),
+      score(ps.desktop.bestPractices),
+      score(ps.desktop.seo),
+      ps.desktop.lcp ?? "—",
+      ps.desktop.cls ?? "—",
+    ]);
+  }
+  const urlLine = ps.url
+    ? `<p class="muted">URL kiểm tra: ${escapeHtml(ps.url)}</p>`
+    : "";
+  return section(
+    "PageSpeed Insights (Lighthouse Lab)",
+    `${urlLine}${table(
+      [
+        "Thiết bị",
+        "Performance",
+        "Accessibility",
+        "Best Practices",
+        "SEO",
+        "LCP",
+        "CLS",
+      ],
+      rows,
+      1,
+    )}`,
+  );
+}
+
 export function geoEvidenceSection(geo: {
   bingCitations: number;
   bingCitedPages: number;

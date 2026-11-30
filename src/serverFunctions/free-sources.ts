@@ -6,6 +6,7 @@ import {
   getFreeSourcesStatus,
   listBingSitesForKey,
   refreshOwnedSiteSources,
+  runPagespeedCheckForProject,
   saveBingConnection,
 } from "@/server/features/free-sources/services/FreeSourcesService";
 import { getSourceHealth } from "@/server/features/free-sources/services/SourceHealthService";
@@ -19,6 +20,7 @@ import {
   freeSourcesProjectSchema,
   listBingSitesSchema,
   openPageRankSchema,
+  runPagespeedCheckSchema,
   saveBingConnectionSchema,
 } from "@/types/schemas/free-sources";
 
@@ -104,4 +106,17 @@ export const getSourceHealthFn = createServerFn({ method: "GET" })
   .validator(freeSourcesProjectSchema)
   .handler(async ({ context }) =>
     getSourceHealth({ projectId: context.projectId }),
+  );
+
+/** On-demand PageSpeed Insights check for the project domain or a specific URL. */
+export const runPagespeedCheckFn = createServerFn({ method: "POST" })
+  .middleware(requireProjectContext)
+  .validator(runPagespeedCheckSchema)
+  .handler(async ({ data, context }) =>
+    runPagespeedCheckForProject({
+      projectId: context.projectId,
+      organizationId: context.organizationId,
+      domain: context.project.domain,
+      targetUrl: data.url,
+    }),
   );

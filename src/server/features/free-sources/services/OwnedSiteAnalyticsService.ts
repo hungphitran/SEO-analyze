@@ -1,22 +1,32 @@
+import { SeoFactsRepository } from "@/server/features/free-sources/repositories/SeoFactsRepository";
 import {
-  SeoFactsRepository,
-  type SeoDailyFactInsert,
-} from "@/server/features/free-sources/repositories/SeoFactsRepository";
-import { GscService } from "@/server/features/gsc/services/GscService";
-import { BingWebmasterConnectionRepository } from "@/server/features/free-sources/repositories/BingWebmasterConnectionRepository";
-import { openBingApiKey } from "@/server/features/free-sources/services/BingDetailsService";
-import { getBingQueryStats } from "@/server/lib/free-sources/bing";
-import { Ga4ConnectionRepository } from "@/server/features/ga4/repositories/Ga4ConnectionRepository";
-import { Ga4ReportingService } from "@/server/features/ga4/services/Ga4ReportingService";
+  collectBingFacts,
+  collectGa4Facts,
+  collectGscFacts,
+} from "@/server/features/free-sources/services/ownedSiteSyncHelpers";
 import { safeErrorMessage } from "@/server/lib/free-sources/redact";
 
-export function normalizePageUrl(rawUrl: string): string | null {
+export function normalizePageUrl(
+  rawUrl: string,
+  baseOrigin?: string | null,
+): string | null {
   const trimmed = rawUrl.trim();
   if (!trimmed || trimmed === "(not set)") return null;
   try {
-    const parsed = new URL(
-      trimmed.includes("://") ? trimmed : `https://${trimmed}`,
-    );
+    let parsed: URL;
+    if (trimmed.startsWith("/")) {
+      if (!baseOrigin) {
+        const [pathname, query] = trimmed.split("?", 2);
+        const cleanPath =
+          pathname.length > 1 ? pathname.replace(/\/+$/, "") : "/";
+        return query !== undefined ? `${cleanPath}?${query}` : cleanPath;
+      }
+      parsed = new URL(trimmed, baseOrigin);
+    } else {
+      parsed = new URL(
+        trimmed.includes("://") ? trimmed : `https://${trimmed}`,
+      );
+    }
     let host = parsed.hostname.toLowerCase();
     const isDefaultPort =
       (parsed.protocol === "http:" && parsed.port === "80") ||
@@ -184,189 +194,29 @@ export async function syncOwnedSiteFacts(input: {
     periodEnd: period.endDate,
   });
 
+  const ctx = {
+    projectId: input.projectId,
+    organizationId: input.organizationId,
+    runId,
+    period,
+    prevGscPeriod,
+  };
+
   try {
-    const facts: SeoDailyFactInsert[] = [];
-    let completeness: "complete" | "partial" | "sampled" = "partial";
-    let coverageInfo = "";
+    const batch =
+      input.source === "gsc"
+        ? await collectGscFacts(ctx)
+        : input.source === "bing_webmaster"
+          ? await collectBingFacts(ctx)
+          : await collectGa4Facts(ctx);
 
-    if (input.source === "gsc") {
-      const fetchGscWindow = (range: { startDate: string; endDate: string }) =>
-        GscService.getPerformance({
-          projectId: input.projectId,
-          dimensions: ["date", "query", "page"],
-          startDate: range.startDate,
-          endDate: range.endDate,
-          rowLimit: 5000,
-          startRow: 0,
-          type: "web",
-          dataState: "final",
-        });
-
-      const [currRes, prevRes] = await Promise.all([
-        fetchGscWindow(period),
-        prevGscPeriod ? fetchGscWindow(prevGscPeriod) : Promise.resolve(null),
-      ]);
-
-      const allRows = [...currRes.rows, ...(prevRes ? prevRes.rows : [])];
-      for (const row of allRows) {
-        const factDate = row.keys?.[0] ?? period.endDate;
-        const query = row.keys?.[1] ?? null;
-        const pageUrl = row.keys?.[2] ?? null;
-        const normalizedUrl = pageUrl ? normalizePageUrl(pageUrl) : null;
-        const grainKey = buildFactGrainKey({
-          propertyId: currRes.siteUrl,
-          factDate,
-          grainType: "query_page",
-          query,
-          normalizedUrl,
-        });
-        facts.push({
-          id: crypto.randomUUID(),
-          projectId: input.projectId,
-          organizationId: input.organizationId,
-          propertyId: currRes.siteUrl,
-          source: "gsc",
-          factDate,
-          grainType: "query_page",
-          grainKey,
-          query,
-          pageUrl,
-          normalizedUrl,
-          country: null,
-          device: null,
-          clicks: row.clicks,
-          impressions: row.impressions,
-          ctr: row.ctr ?? null,
-          averagePosition: row.position ?? null,
-          organicSessions: null,
-          keyEvents: null,
-          provenance: "GSC Search Analytics API (final, Pacific Time)",
-          syncRunId: runId,
-        });
-      }
-      const isTruncated =
-        currRes.rows.length >= 5000 || (prevRes?.rows.length ?? 0) >= 5000;
-      completeness = isTruncated ? "partial" : "complete";
-      const rangeStart = prevGscPeriod
-        ? prevGscPeriod.startDate
-        : period.startDate;
-      coverageInfo = `GSC ${allRows.length} rows (${rangeStart}..${period.endDate})`;
-    } else if (input.source === "bing_webmaster") {
-      const conn = await BingWebmasterConnectionRepository.getByProjectId(
-        input.projectId,
-      );
-      if (!conn) {
-        throw new Error("Bing Webmaster is not connected for this project.");
-      }
-      const opened = await openBingApiKey(conn.encryptedApiKey);
-      if (!opened.ok) {
-        throw new Error(opened.message);
-      }
-      const summary = await getBingQueryStats({
-        apiKey: opened.apiKey,
-        siteUrl: conn.siteUrl,
-        sinceMs: Date.parse(period.startDate),
-        limit: 200,
-      });
-      for (const row of summary.queries) {
-        const grainKey = buildFactGrainKey({
-          propertyId: conn.siteUrl,
-          factDate: period.endDate,
-          grainType: "query",
-          query: row.query,
-        });
-        facts.push({
-          id: crypto.randomUUID(),
-          projectId: input.projectId,
-          organizationId: input.organizationId,
-          propertyId: conn.siteUrl,
-          source: "bing_webmaster",
-          factDate: period.endDate,
-          grainType: "query",
-          grainKey,
-          query: row.query,
-          pageUrl: null,
-          normalizedUrl: null,
-          country: null,
-          device: null,
-          clicks: row.clicks,
-          impressions: row.impressions,
-          ctr: row.impressions > 0 ? row.clicks / row.impressions : null,
-          averagePosition: row.avgImpressionPosition ?? null,
-          organicSessions: null,
-          keyEvents: null,
-          provenance: "Bing Webmaster JSON API (GetQueryStats)",
-          syncRunId: runId,
-        });
-      }
-      completeness = "partial";
-      coverageInfo = `Bing ${summary.queries.length} top queries`;
-    } else if (input.source === "ga4") {
-      const conn = await Ga4ConnectionRepository.getByProjectId(
-        input.projectId,
-      );
-      if (!conn) {
-        throw new Error("GA4 is not connected for this project.");
-      }
-      const report = await Ga4ReportingService.runReport({
-        projectId: input.projectId,
-        kind: "landing_pages",
-        startDate: period.startDate,
-        endDate: period.endDate,
-        limit: 500,
-        offset: 0,
-        channel: "organic_search",
-      });
-      for (const row of report.rows) {
-        const pageUrl =
-          typeof row.landingPagePlusQueryString === "string"
-            ? row.landingPagePlusQueryString
-            : null;
-        const normalizedUrl = pageUrl ? normalizePageUrl(pageUrl) : null;
-        const sessions = typeof row.sessions === "number" ? row.sessions : null;
-        const keyEvents =
-          typeof row.keyEvents === "number" ? row.keyEvents : null;
-        const grainKey = buildFactGrainKey({
-          propertyId: conn.propertyId,
-          factDate: period.endDate,
-          grainType: "page",
-          normalizedUrl: normalizedUrl ?? pageUrl,
-        });
-        facts.push({
-          id: crypto.randomUUID(),
-          projectId: input.projectId,
-          organizationId: input.organizationId,
-          propertyId: conn.propertyId,
-          source: "ga4",
-          factDate: period.endDate,
-          grainType: "page",
-          grainKey,
-          query: null,
-          pageUrl,
-          normalizedUrl,
-          country: null,
-          device: null,
-          clicks: null,
-          impressions: null,
-          ctr: null,
-          averagePosition: null,
-          organicSessions: sessions,
-          keyEvents,
-          provenance: "GA4 Data API (Organic Search landing pages)",
-          syncRunId: runId,
-        });
-      }
-      completeness = "partial";
-      coverageInfo = `GA4 ${report.rows.length} organic landing pages`;
-    }
-
-    const rowCount = await SeoFactsRepository.upsertDailyFacts(facts);
+    const rowCount = await SeoFactsRepository.upsertDailyFacts(batch.facts);
     return await SeoFactsRepository.completeSyncRun({
       id: runId,
       projectId: input.projectId,
       rowCount,
-      completeness,
-      coverageInfo,
+      completeness: batch.completeness,
+      coverageInfo: batch.coverageInfo,
     });
   } catch (error) {
     await SeoFactsRepository.failSyncRun({

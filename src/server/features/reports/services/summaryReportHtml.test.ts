@@ -154,6 +154,25 @@ describe("renderSummaryReport", () => {
         cls: 0.04,
         overallCategory: "Good",
       },
+      pagespeed: {
+        url: "https://example.com/",
+        mobile: {
+          performance: 86,
+          accessibility: 95,
+          bestPractices: 100,
+          seo: 92,
+          lcp: "2,1 s",
+          cls: "0,04",
+        },
+        desktop: {
+          performance: 98,
+          accessibility: 97,
+          bestPractices: 100,
+          seo: 95,
+          lcp: "1,1 s",
+          cls: "0,01",
+        },
+      },
       geoEvidence: {
         bingCitations: 42,
         bingCitedPages: 7,
@@ -165,6 +184,9 @@ describe("renderSummaryReport", () => {
     expect(report.html).toContain("seo &lt;audit&gt;");
     expect(report.html).toContain("https://example.com/orphan?a=1&amp;b=2");
     expect(report.html).toContain("Core Web Vitals người dùng thực");
+    expect(report.html).toContain("PageSpeed Insights (Lighthouse Lab)");
+    expect(report.html).toContain("86");
+    expect(report.html).toContain("98");
     expect(report.html).toContain("Bing AI Performance");
     expect(report.html).toContain("Google Search Console GenAI");
   });

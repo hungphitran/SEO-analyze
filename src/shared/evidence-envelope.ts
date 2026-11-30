@@ -20,6 +20,7 @@ const EVIDENCE_SOURCES = [
   "ga4",
   "bing_webmaster",
   "openserp",
+  "serpapi",
   "pagespeed",
   "crux",
   "open_pagerank",

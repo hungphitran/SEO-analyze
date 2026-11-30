@@ -5,6 +5,7 @@ import {
   cruxSection,
   geoEvidenceSection,
   opportunitiesSection,
+  pagespeedSection,
 } from "@/server/features/reports/services/summaryReportFreeSections";
 import { t } from "@/shared/i18n";
 
@@ -71,6 +72,7 @@ export type SummaryReportInput = {
     cls: number | null;
     overallCategory: string | null;
   } | null;
+  pagespeed?: Parameters<typeof pagespeedSection>[0] | null;
   geoEvidence?: {
     bingCitations: number;
     bingCitedPages: number;
@@ -334,6 +336,9 @@ export function renderSummaryReport(input: SummaryReportInput): SummaryReport {
   }
   if (input.crux) {
     parts.push(cruxSection(input.crux));
+  }
+  if (input.pagespeed && (input.pagespeed.mobile || input.pagespeed.desktop)) {
+    parts.push(pagespeedSection(input.pagespeed));
   }
   if (input.geoEvidence) {
     parts.push(geoEvidenceSection(input.geoEvidence));
